@@ -1,2 +1,25 @@
+# Telegram Serverless local credentials and state
 .tgcloud/
+
+# Dependencies and generated files
 node_modules/
+.DS_Store
+*.log
+
+# Local backups and unsafe historical repair script
+backups/
+fix_trustkey.sh
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Private keys and certificates
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.mobileprovision

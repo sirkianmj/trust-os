@@ -1,13 +1,465 @@
-// handlers/message.js — runs on each `message` update. The file name is the
-// Telegram update type; the platform calls the default export with the matching
-// payload (here, a Message). The full update is available as `ctx.update`.
+// tgcloud/handlers/message.js
+import { api, db, InputFile } from 'sdk';
+import { eq, desc } from 'sdk/db';
+import {
+  continuityEvents,
+  creationNodes,
+  credentials,
+  entities,
+  trustVectors,
+} from '../schema.js';
+import { ensureEntityAndVector, isProvisionalEntity, recomputeTrustVector } from '../lib/vector.js';
+import { observeEntityBehavior } from '../lib/continuity.js';
+import { addCreationArtifact } from '../lib/provenance.js';
+import { issueSovereignAttestation } from '../lib/attestation.js';
+import { issueVerifiableCredential, renderProofPackSvg } from '../lib/vc.js';
+import {
+  computeEconomicRouting,
+  recordStarsSettlement,
+  sendStarsInvoice,
+} from '../lib/stars.js';
+import { resolveAnyTelegramEntity } from '../lib/resolver.js';
+import {
+  completeAltAccountClaim,
+  getPortfolioForEntity,
+  linkPortfolioAsset,
+  startBotClaimSession,
+  verifyBotViaBotFatherForward,
+} from '../lib/portfolio.js';
+import {
+  COSMETIC_TIERS,
+  calculateUserLevel,
+  getHallOfFame,
+  upgradeEntityCosmetic,
+} from '../lib/cosmetics.js';
+import { TRANSPARENCY_SPECS } from '../endpoints/profile.js';
 
-import { api } from 'sdk';
+const MINI_APP_URL = 'https://app9013598020.tgcloud.ai/';
 
-export default async function (message, ctx) {
-  // Echo the text back — replace with your own logic.
-  await api.sendMessage({
-    chat_id: message.chat.id,
-    text: `You said: ${message.text ?? '(no text)'}`,
+function esc(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function pct(val) {
+  return `${Math.round((Number(val) || 0) * 100)}%`;
+}
+
+function formatVectorMessage(entity, vector, routing, extraNote = '') {
+  const tier = COSMETIC_TIERS[entity.cosmeticTier] || COSMETIC_TIERS.standard;
+  const crown = entity.customTitle
+    ? `⚡ <b>[${esc(entity.customTitle)}]</b> `
+    : tier.key !== 'standard'
+    ? `👑 <b>[${tier.title}]</b> `
+    : '';
+  const label = entity.username ? `@${esc(entity.username)}` : esc(entity.displayName || entity.telegramId);
+  const badge = entity.foundingBuilder ? ' · 🏅 <b>Founding Builder</b>' : '';
+  const provisionalTag = isProvisionalEntity(entity)
+    ? '\n⚠️ <i>Unclaimed Handle</I>'
+    : '';
+  const stateIcon =
+    entity.continuityState === 'continuous'
+      ? '● Authentic'
+      : entity.continuityState === 'drifting'
+      ? '◐ Minor Activity Drift'
+      : '○ High-Risk Pattern';
+
+  return (
+    `🔑 <b>TrustKey Profile</b> — ${crown}${label}${badge}${provisionalTag}\n` +
+    `Status: <b>${stateIcon}</b> · Level: <b>${calculateUserLevel(entity.famePoints)}</b> · Fame: <b>${(entity.famePoints || 0).toLocaleString()} pts</b>\n\n` +
+    `• <b>Identity Anchor:</b> ${pct(vector.identity.value)}\n` +
+    `• <b>Verified Work:</b> ${pct(vector.creation.value)}\n` +
+    `• <b>Behavior Consistency:</b> ${pct(vector.behavioral.value)}\n` +
+    `• <b>Account History:</b> ${pct(vector.provenance.value)}\n` +
+    `• <b>Community Vouches:</b> ${pct(vector.vouch.value)}\n` +
+    `• <b>Safety Score:</b> ${pct(vector.sybil.value)}\n` +
+    (extraNote ? `\n${extraNote}` : '')
+  );
+}
+
+export default async function (message) {
+  const chat = message?.chat;
+  const from = message?.from;
+  if (!chat || !from) return;
+
+  // 1. Telegram Stars Successful Payment
+  if (message.successful_payment) {
+    const sp = message.successful_payment;
+    let payloadData = {};
+    try {
+      payloadData = JSON.parse(sp.invoice_payload || '{}');
+    } catch {
+      payloadData = { purpose: 'verification_tip' };
+    }
+
+    const { entity } = await ensureEntityAndVector({
+      telegramId: from.id,
+      entityType: 'user',
+      username: from.username,
+      displayName: [from.first_name, from.last_name].filter(Boolean).join(' '),
+    });
+
+    await recordStarsSettlement({
+      entityId: entity.id,
+      payerTelegramId: from.id,
+      chargeId: sp.telegram_payment_charge_id,
+      purpose: payloadData.purpose || 'verification_tip',
+      starsAmount: sp.total_amount,
+      metadata: payloadData,
+    });
+
+    if (payloadData.purpose === 'buy_cosmetic' && payloadData.tierKey) {
+      const upgraded = await upgradeEntityCosmetic({
+        entityId: entity.id,
+        tierKey: payloadData.tierKey,
+      });
+      await api.sendMessage({
+        chat_id: chat.id,
+        parse_mode: 'HTML',
+        text:
+          `👑 <b>Luxury Tier Unlocked: ${esc(upgraded.tier.name)}!</b>\n` +
+          `Your profile is now recognized as <b>${esc(upgraded.tier.title)}</b>.\n` +
+          `+${upgraded.tier.fameBonus.toLocaleString()} Fame Points awarded! Your new badge is live across Telegram.`,
+      });
+      return;
+    }
+
+    if (payloadData.purpose === 'negative_bond' && payloadData.targetEntityId) {
+      const targetEntity = await db
+        .select()
+        .from(entities)
+        .where(eq(entities.id, Number(payloadData.targetEntityId)))
+        .get();
+      if (targetEntity) {
+        const res = await issueSovereignAttestation({
+          attesterEntity: entity,
+          targetEntity,
+          polarity: 'negative',
+          contextType: 'artifact',
+          contextRef: payloadData.contextRef || 'bonded_dissent',
+          stakeStars: sp.total_amount,
+        });
+        await api.sendMessage({
+          chat_id: chat.id,
+          parse_mode: 'HTML',
+          text: res.slashed
+            ? `⚠️ <b>Report Rejected:</b> Flagged as manufactured. Your ${sp.total_amount}⭐ bond was slashed.`
+            : `✅ <b>Verified Report Recorded</b> (${sp.total_amount}⭐ bond active).`,
+        });
+        return;
+      }
+    }
+
+    await api.sendMessage({
+      chat_id: chat.id,
+      text: `⭐ Payment of ${sp.total_amount} Stars confirmed!`,
+    });
+    return;
+  }
+
+  const text = (message.text || message.caption || '').trim();
+  const fullName = [from.first_name, from.last_name].filter(Boolean).join(' ');
+
+  let referralCodeUsed = null;
+  let claimOwnerId = null;
+  let verifyTargetId = null;
+
+  if (text.startsWith('/start')) {
+    const arg = text.split(/\s+/)[1] || '';
+    if (arg.startsWith('ref_')) referralCodeUsed = arg.slice(4);
+    else if (arg.startsWith('claim_')) claimOwnerId = arg.slice(6);
+    else if (arg.startsWith('verify_')) verifyTargetId = arg.slice(7);
+  }
+
+  const { entity, vector, newlyCreated, referrerEntity } = await ensureEntityAndVector({
+    telegramId: from.id,
+    entityType: 'user',
+    username: from.username,
+    displayName: fullName,
+    referralCodeUsed,
   });
+
+  // 2. Verified Bot Linking via BotFather Forward
+  if (chat.type === 'private' && (message.forward_origin || message.forward_from)) {
+    try {
+      const res = await verifyBotViaBotFatherForward({ ownerEntity: entity, message });
+      await api.sendMessage({
+        chat_id: chat.id,
+        parse_mode: 'HTML',
+        text:
+          `✅ <b>Bot Ownership Verified via @BotFather!</b>\n` +
+          `Bot: <b>${esc(res.bot.displayName)}</b> (@${esc(res.bot.username)})\n` +
+          `Locked to your TrustKey portfolio with cryptographic forward validation.`,
+      });
+      return;
+    } catch (err) {
+      if (!err.message.includes('official verified @BotFather')) {
+        await api.sendMessage({ chat_id: chat.id, parse_mode: 'HTML', text: `❌ <b>Bot Verification Failed:</b> ${esc(err.message)}` });
+        return;
+      }
+    }
+
+    // Standard forwarded message inspection
+    const fo = message.forward_origin;
+    let targetEnt = null;
+    if (fo?.type === 'user' && fo.sender_user) {
+      const su = fo.sender_user;
+      const res = await ensureEntityAndVector({
+        telegramId: su.id,
+        entityType: su.is_bot ? 'bot' : 'user',
+        username: su.username || null,
+        displayName: [su.first_name, su.last_name].filter(Boolean).join(' '),
+      });
+      targetEnt = res.entity;
+    } else if (fo?.type === 'channel' && fo.chat) {
+      const fc = fo.chat;
+      const res = await ensureEntityAndVector({
+        telegramId: fc.id,
+        entityType: 'channel',
+        username: fc.username || null,
+        displayName: fc.title || `Channel ${fc.id}`,
+      });
+      targetEnt = res.entity;
+    }
+
+    if (targetEnt) {
+      if (text) {
+        await observeEntityBehavior({
+          entityId: targetEnt.id,
+          text,
+          groupId: fo.chat?.id || null,
+          isForward: true,
+        });
+      }
+      const freshVec = await recomputeTrustVector(targetEnt.id);
+      const freshEnt = await db.select().from(entities).where(eq(entities.id, targetEnt.id)).get();
+      const routing = computeEconomicRouting({ entity: freshEnt, vector: freshVec });
+      await api.sendMessage({
+        chat_id: chat.id,
+        parse_mode: 'HTML',
+        text: formatVectorMessage(freshEnt, freshVec, routing, '📨 <i>Verified from forwarded message</i>'),
+      });
+      return;
+    }
+  }
+
+  if (claimOwnerId) {
+    try {
+      const res = await completeAltAccountClaim({ altEntity: entity, ownerTelegramId: claimOwnerId });
+      await api.sendMessage({
+        chat_id: chat.id,
+        parse_mode: 'HTML',
+        text: `✅ <b>Account Linked!</b> Connected to <b>${res.ownerEntity.username ? '@' + esc(res.ownerEntity.username) : res.ownerEntity.telegramId}</b>.`,
+      });
+      return;
+    } catch (err) {
+      await api.sendMessage({ chat_id: chat.id, text: `❌ ${err.message}` });
+      return;
+    }
+  }
+
+  const [cmdRaw, ...restParts] = text.split(/\s+/);
+  const cmd = (cmdRaw || '').split('@')[0].toLowerCase();
+
+  if (cmd === '/start') {
+    const routing = computeEconomicRouting({ entity, vector });
+    await api.sendMessage({
+      chat_id: chat.id,
+      parse_mode: 'HTML',
+      text:
+        `🔑 <b>Welcome to TrustKey</b>\n` +
+        `Verify anyone on Telegram by what they built and how they behave.\n\n` +
+        `• <b>Link a Bot:</b> Run <code>/claim_bot @mybot</code> then forward its message from @BotFather\n` +
+        `• <b>Link a Channel:</b> Add @VerifyMeTrustOSBot as Administrator (auto-verified!)\n` +
+        `• <b>Inspect Math:</b> Send <code>/transparency</code> to see live glass-box formulas\n\n` +
+        formatVectorMessage(entity, vector, routing),
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '🚀 Open TrustKey App', web_app: { url: MINI_APP_URL } }],
+          [
+            { text: '📜 Certificate', callback_data: 'cert:text' },
+            { text: '🏆 Imperial Vault', callback_data: 'fame:list' },
+          ],
+          [
+            { text: '👑 Luxury Store', callback_data: 'cosmetics:menu' },
+            { text: '🔬 Transparency', callback_data: 'math:spec' },
+          ],
+        ],
+      },
+    });
+    return;
+  }
+
+  if (cmd === '/transparency' || cmd === '/math') {
+    const lines = TRANSPARENCY_SPECS.axes.map((ax) => `• <b>${esc(ax.name)}:</b> <code>${esc(ax.formula)}</code>\n  <i>${esc(ax.explanation)}</i>`).join('\n\n');
+    await api.sendMessage({
+      chat_id: chat.id,
+      parse_mode: 'HTML',
+      text:
+        `🔬 <b>TrustKey Glass-Box Transparency Engine</b>\n` +
+        `<b>Version:</b> ${esc(TRANSPARENCY_SPECS.version)}\n` +
+        `<b>Rule:</b> ${esc(TRANSPARENCY_SPECS.dataModel)}\n\n` +
+        `${lines}\n\n` +
+        `<i>No black-box models. 100% reproducible and verifiable math.</I>`,
+    });
+    return;
+  }
+
+  if (cmd === '/claim_bot') {
+    const targetBot = restParts[0];
+    if (!targetBot) {
+      await api.sendMessage({
+        chat_id: chat.id,
+        parse_mode: 'HTML',
+        text: `Usage: <code>/claim_bot @MyBot</code>\nThen forward the confirmation from @BotFather.`,
+      });
+      return;
+    }
+    try {
+      const session = await startBotClaimSession({ ownerEntity: entity, botUsername: targetBot });
+      await api.sendMessage({
+        chat_id: chat.id,
+        parse_mode: 'HTML',
+        text:
+          `🛡️ <b>Anti-Spoof Claim Challenge Started for @${esc(session.botUsername)}</b>\n\n` +
+          `1. Open @BotFather in Telegram.\n` +
+          `2. Send <code>/mybots</code> and tap <b>@${esc(session.botUsername)}</b>.\n` +
+          `3. Forward the message (<i>"Here it is: ..."</i>) directly to me within 5 minutes.`,
+      });
+    } catch (err) {
+      await api.sendMessage({ chat_id: chat.id, text: `❌ ${err.message}` });
+    }
+    return;
+  }
+
+  if (cmd === '/cosmetics' || cmd === '/store' || cmd === '/shop') {
+    await api.sendMessage({
+      chat_id: chat.id,
+      parse_mode: 'HTML',
+      text:
+        `👑 <b>TrustKey Luxury Collectibles &amp; Auras</b>\n` +
+        `Prestige auras and vector crowns across all Telegram chats:\n\n` +
+        `• <b>Aurum Sovereign (250⭐):</b> 24K Brushed Gold Aura\n` +
+        `• <b>Platinum Cipher (1,000⭐):</b> Cybernetic Platinum Glow\n` +
+        `• <b>Celestial Diamond (5,000⭐):</b> Radiant Diamond Constellation\n` +
+        `• <b>Imperial Monarch (25,000⭐):</b> Royal Emerald &amp; Gold Crest\n` +
+        `• <b>Cosmic Mythic (100,000⭐):</b> Cosmic Ruby Radiance\n` +
+        `• <b>Hyperion Solar Flare (250,000⭐):</b> Blinding Solar Flare`,
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '🟡 Aurum Sovereign (250⭐)', callback_data: 'buy:aurum' }],
+          [{ text: '🔷 Platinum Cipher (1,000⭐)', callback_data: 'buy:platinum' }],
+          [{ text: '🟣 Celestial Diamond (5,000⭐)', callback_data: 'buy:celestial' }],
+          [{ text: '🟢 Imperial Monarch (25,000⭐)', callback_data: 'buy:monarch' }],
+          [{ text: '🔴 Cosmic Mythic (100,000⭐)', callback_data: 'buy:mythic' }],
+        ],
+      },
+    });
+    return;
+  }
+
+  if (cmd === '/fame' || cmd === '/leaderboard') {
+    const fame = await getHallOfFame(10);
+    const lines = fame.map((f) => {
+      const crown = f.tier.key !== 'standard' ? '👑 ' : '';
+      return `${f.rank}. ${crown}<b>${esc(f.publicName)}</b> — <code>${f.famePoints.toLocaleString()} pts</code> (LVL ${f.level})`;
+    }).join('\n');
+
+    await api.sendMessage({
+      chat_id: chat.id,
+      parse_mode: 'HTML',
+      text: `🏆 <b>TrustKey Imperial Vault</b>\nTop verified reputations on Telegram:\n\n${lines}`,
+    });
+    return;
+  }
+
+  if (cmd === '/certificate' || cmd === '/cert') {
+    const freshVec = await recomputeTrustVector(entity.id);
+    const freshEnt = await db.select().from(entities).where(eq(entities.id, entity.id)).get();
+    const me = await api.getMe();
+    const nodes = await db.select().from(creationNodes).where(eq(creationNodes.entityId, entity.id)).all();
+    const portfolio = await getPortfolioForEntity(entity.id);
+    const verifiedNodes = nodes.filter((n) => n.verified);
+    const verifiedAssets = portfolio.filter((p) => p.link.verified);
+    const escHtml = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const p = (v) => `${Math.round((Number(v) || 0) * 100)}%`;
+    const tier = COSMETIC_TIERS[freshEnt.cosmeticTier] || COSMETIC_TIERS.standard;
+
+    const label = freshEnt.username ? `@${escHtml(freshEnt.username)}` : escHtml(freshEnt.displayName || freshEnt.telegramId);
+    const workLines = verifiedNodes.length ? verifiedNodes.map((n) => `• ${escHtml(n.title)}`).join('\n') : '• No external work linked yet';
+    const assetLines = verifiedAssets.length ? verifiedAssets.map((a) => `• ${a.target.username ? '@' + escHtml(a.target.username) : escHtml(a.target.displayName)}`).join('\n') : '• Primary account only';
+    const verifyLink = `https://t.me/${me.username}?start=verify_${freshEnt.telegramId}`;
+    const crown = freshEnt.customTitle ? `⚡ <b>[${escHtml(freshEnt.customTitle)}]</b> ` : (tier.key !== 'standard' ? `👑 <b>[${tier.title}]</b> ` : '');
+
+    await api.sendMessage({
+      chat_id: chat.id,
+      parse_mode: 'HTML',
+      disable_web_page_preview: true,
+      text:
+        `<b>TRUSTKEY OFFICIAL CERTIFICATE</b>\n` +
+        `<i>Forward this message to prove your verified reputation in any chat.</i>\n\n` +
+        `<blockquote><b>Account:</b> ${crown}${label}\n<b>Status:</b> ${freshEnt.continuityState === 'continuous' ? 'AUTHENTIC' : escHtml(freshEnt.continuityState.toUpperCase())} · <b>LVL ${calculateUserLevel(freshEnt.famePoints)} (${freshEnt.famePoints.toLocaleString()} FAME)</b>\n` +
+        `<b>Identity:</b> ${p(freshVec.identity.value)}  |  <b>Work:</b> ${p(freshVec.creation.value)}  |  <b>Behavior:</b> ${p(freshVec.behavioral.value)}</blockquote>\n\n` +
+        `<blockquote expandable><b>Verified Work:</b>\n${workLines}\n\n<b>Linked Accounts &amp; Channels:</b>\n${assetLines}</blockquote>\n\n` +
+        `🔎 <a href="${verifyLink}">Verify live with @${escHtml(me.username)}</a>`,
+    });
+    return;
+  }
+
+  if (cmd === '/verify') {
+    const query = restParts[0];
+    if (!query) {
+      await api.sendMessage({ chat_id: chat.id, text: 'Type /verify @username or forward their message.' });
+      return;
+    }
+    const resolved = await resolveAnyTelegramEntity(query);
+    if (!resolved?.entity) {
+      await api.sendMessage({ chat_id: chat.id, text: `Could not find "${query}".` });
+      return;
+    }
+    const targetVec = await db.select().from(trustVectors).where(eq(trustVectors.entityId, resolved.entity.id)).get();
+    const routing = computeEconomicRouting({ entity: resolved.entity, vector: targetVec });
+    await api.sendMessage({
+      chat_id: chat.id,
+      parse_mode: 'HTML',
+      text: formatVectorMessage(resolved.entity, targetVec, routing),
+    });
+    return;
+  }
+
+  if (cmd === '/proofpack') {
+    await api.sendMessage({
+      chat_id: chat.id,
+      text: 'Authenticated TrustKey credentials are temporarily unavailable while issuer-signature verification is being implemented.',
+    });
+    return;
+  }
+
+  // Non-command message: observe continuity
+  if (text && chat.type === 'private') {
+    if (/^@[A-Za-z0-9_]{3,64}$/.test(text)) {
+      const resolved = await resolveAnyTelegramEntity(text);
+      if (resolved?.entity) {
+        const targetVec = await db.select().from(trustVectors).where(eq(trustVectors.entityId, resolved.entity.id)).get();
+        const routing = computeEconomicRouting({ entity: resolved.entity, vector: targetVec });
+        await api.sendMessage({
+          chat_id: chat.id,
+          parse_mode: 'HTML',
+          text: formatVectorMessage(resolved.entity, targetVec, routing),
+        });
+        return;
+      }
+    }
+
+    await observeEntityBehavior({
+      entityId: entity.id,
+      text,
+      groupId: null,
+      isReply: Boolean(message.reply_to_message),
+      isForward: Boolean(message.forward_origin || message.forward_date),
+    });
+    await recomputeTrustVector(entity.id);
+  }
 }

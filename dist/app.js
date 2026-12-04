@@ -1,0 +1,945 @@
+// dist/app.js — TrustKey Sovereign OS with Self-Contained 4K Canvas-to-PNG Delivery
+
+const tg = window.Telegram?.WebApp;
+if (tg) {
+  tg.ready();
+  tg.expand();
+  try {
+    tg.setHeaderColor('#000000');
+    tg.setBackgroundColor('#000000');
+  } catch {}
+}
+
+function haptic(kind = 'light') {
+  try { tg?.HapticFeedback?.impactOccurred(kind); } catch {}
+}
+
+const state = {
+  activeTab: 'trust',
+  targetQuery: '',
+  profile: null,
+  fameList: [],
+};
+
+function callEndpoint(name, input = {}) {
+  return new Promise((resolve, reject) => {
+    if (!tg?.Serverless?.call) {
+      reject(new Error('Open inside Telegram to use TrustKey.'));
+      return;
+    }
+    tg.Serverless.call(name, input, (err, data) => {
+      if (err) reject(new Error(err.message || err.type || 'Something went wrong'));
+      else resolve(data);
+    });
+  });
+}
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.add('hidden'), 3500);
+}
+
+function esc(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function pct(v) {
+  return `${Math.round((Number(v) || 0) * 100)}%`;
+}
+
+function applyTheme(tierKey) {
+  const body = document.body;
+  const validThemes = ['standard', 'aurum', 'platinum', 'celestial', 'monarch', 'mythic', 'hyperion', 'singularity'];
+  validThemes.forEach((t) => body.classList.remove(`theme-${t}`));
+  const target = validThemes.includes(tierKey) ? tierKey : 'standard';
+  body.classList.add(`theme-${target}`);
+}
+
+function renderAvatar(entity, size = 48) {
+  const tierKey = entity.cosmeticTier || 'standard';
+  const name = entity.displayName || entity.username || 'U';
+  const initial = name.replace(/^@/, '').slice(0, 1).toUpperCase();
+
+  const border =
+    tierKey === 'singularity'
+      ? 'border: 2px solid #ef4444; box-shadow: 0 0 14px rgba(239, 68, 68, 0.5);'
+      : tierKey === 'hyperion'
+      ? 'border: 2px solid #ea580c; box-shadow: 0 0 14px rgba(234, 88, 12, 0.5);'
+      : tierKey === 'mythic'
+      ? 'border: 2px solid #f43f5e; box-shadow: 0 0 14px rgba(244, 63, 94, 0.5);'
+      : tierKey === 'monarch'
+      ? 'border: 2px solid #10b981; box-shadow: 0 0 14px rgba(16, 185, 129, 0.4);'
+      : tierKey === 'celestial'
+      ? 'border: 2px solid #c084fc; box-shadow: 0 0 14px rgba(192, 132, 252, 0.4);'
+      : tierKey === 'platinum'
+      ? 'border: 2px solid #38bdf8; box-shadow: 0 0 12px rgba(56, 189, 248, 0.4);'
+      : tierKey === 'aurum'
+      ? 'border: 2px solid #fbbf24; box-shadow: 0 0 12px rgba(251, 191, 36, 0.4);'
+      : 'border: 1px solid rgba(255, 255, 255, 0.2);';
+
+  return `
+    <div class="avatar-ring" style="width:${size}px;height:${size}px;${border}">
+      <div class="avatar-fallback">${esc(initial)}</div>
+    </div>
+  `;
+}
+
+/**
+ * 2000x1260 High-Resolution Canvas-to-PNG Converter
+ */
+async function rasterizeSvgToBase64Png(svgString) {
+  return new Promise((resolve) => {
+    try {
+      const cleanSvg = svgString.replace(/&AMP;/gi, '&amp;');
+      const img = new Image();
+      const encoded = encodeURIComponent(cleanSvg);
+      const dataUri = 'data:image/svg+xml;charset=utf-8,' + encoded;
+
+      img.onload = () => {
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = 2000;
+          canvas.height = 1260;
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#000000';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/png'));
+        } catch {
+          resolve(null);
+        }
+      };
+
+      img.onerror = () => {
+        resolve(null);
+      };
+
+      img.src = dataUri;
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+function renderRadarSvg(vector) {
+  const axes = [
+    { key: 'identity', label: 'IDENTITY' },
+    { key: 'creation', label: 'WORK' },
+    { key: 'behavioral', label: 'BEHAVIOR' },
+    { key: 'provenance', label: 'HISTORY' },
+    { key: 'vouch', label: 'VOUCHES' },
+    { key: 'economic', label: 'STARS' },
+    { key: 'sybil', label: 'SAFETY' },
+  ];
+  const cx = 140, cy = 122, r = 80;
+  const n = axes.length;
+
+  const rings = [0.25, 0.5, 0.75, 1].map((scale) => {
+    const pts = axes.map((_, i) => {
+      const a = -Math.PI / 2 + (2 * Math.PI * i) / n;
+      return `${(cx + r * scale * Math.cos(a)).toFixed(1)},${(cy + r * scale * Math.sin(a)).toFixed(1)}`;
+    }).join(' ');
+    return `<polygon points="${pts}" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="0.9"/>`;
+  }).join('');
+
+  const spokes = axes.map((ax, i) => {
+    const a = -Math.PI / 2 + (2 * Math.PI * i) / n;
+    const x2 = cx + r * Math.cos(a);
+    const y2 = cy + r * Math.sin(a);
+    const lx = cx + (r + 22) * Math.cos(a);
+    const ly = cy + (r + 22) * Math.sin(a);
+    return `
+      <line x1="${cx}" y1="${cy}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="rgba(255,255,255,0.08)" stroke-width="0.9"/>
+      <text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" fill="#71717a" font-size="8.5" font-weight="600" letter-spacing="0.8" text-anchor="middle" dominant-baseline="middle">${ax.label}</text>
+    `;
+  }).join('');
+
+  const coords = axes.map((ax, i) => {
+    const v = Math.max(0.05, Number(vector?.[ax.key]?.value || 0));
+    const a = -Math.PI / 2 + (2 * Math.PI * i) / n;
+    return [cx + r * v * Math.cos(a), cy + r * v * Math.sin(a)];
+  });
+
+  const polyPts = coords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+  const dots = coords.map(([x, y]) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.6" fill="var(--accent)"/>`).join('');
+
+  return `
+    <svg width="280" height="244" viewBox="0 0 280 244">
+      ${rings}
+      ${spokes}
+      <polygon points="${polyPts}" fill="rgba(255,255,255,0.09)" stroke="var(--accent)" stroke-width="1.6"/>
+      ${dots}
+    </svg>
+  `;
+}
+
+function renderHeader() {
+  const p = state.profile;
+  if (!p) return;
+  const e = p.entity;
+
+  applyTheme(e.cosmeticTier || 'standard');
+
+  const adminBtn = document.getElementById('openAdminBtn');
+  if (p.isCreator || p.isAdmin) adminBtn.classList.remove('hidden');
+  else adminBtn.classList.add('hidden');
+
+  const label = e.username ? `@${e.username}` : (e.displayName || `ID ${e.telegramId}`);
+  const tier = p.cosmeticTiers?.[e.cosmeticTier] || { title: 'MEMBER', key: 'standard' };
+  const customTag = e.customTitle ? `<span class="tag tag-gold">⚡ ${esc(e.customTitle)}</span>` : '';
+  const crown = !e.customTitle && tier.key !== 'standard' ? `<span class="tag tag-solid">👑 ${esc(tier.title)}</span>` : '';
+
+  document.getElementById('entityHeader').innerHTML = `
+    <div class="entity-left">
+      ${renderAvatar(e, 50)}
+      <div>
+        <div class="entity-name">${customTag} ${crown} ${esc(label)}</div>
+        <div class="subtext">
+          Level <b>${p.userLevel || 1}</b> · <b>${(e.famePoints || 0).toLocaleString()} FAME</b> · 🔥 ${p.streakDays || 1}d Streak
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderTrustTab() {
+  const p = state.profile;
+  const v = p.vector;
+  const dims = [
+    { key: 'identity', name: 'Identity Anchor' },
+    { key: 'creation', name: 'Verified Work' },
+    { key: 'behavioral', name: 'Behavioral XAI' },
+    { key: 'vouch', name: 'Sovereign Vouches' },
+    { key: 'provenance', name: 'Provenance History' },
+    { key: 'sybil', name: 'Safety Score' },
+  ];
+
+  const bars = dims.map((d) => {
+    const ax = v[d.key] || { value: 0 };
+    return `
+      <div class="axis-row">
+        <div class="axis-head">
+          <span>${d.name}</span>
+          <b>${pct(ax.value)}</b>
+        </div>
+        <div class="bar-track">
+          <div class="bar-fill" style="width:${Math.round(ax.value * 100)}%;"></div>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  return `
+    ${p.isSelf ? `
+      <div class="surface">
+        <div class="section-head">
+          <span class="section-title">Verified Certificate</span>
+          <span class="tag">Forwardable</span>
+        </div>
+        <button id="sendCertBtn" class="btn btn-primary" style="width:100%;">Send Certificate to Bot Chat</button>
+      </div>
+    ` : ''}
+
+    <div class="surface">
+      <div class="section-head">
+        <span class="section-title">Trust Breakdown</span>
+      </div>
+      <div class="radar-wrap">${renderRadarSvg(v)}</div>
+      ${bars}
+    </div>
+
+    <div class="surface">
+      <div class="section-head">
+        <span class="section-title">Sovereign ProofPack Badge (Scannable QR)</span>
+      </div>
+      <div class="proofpack-box" id="proofPackSvgContainer">${p.proofPackSvg}</div>
+      <div style="margin-top:14px;">
+        <button id="sendBadgeToChatBtn" class="btn btn-primary" style="width:100%;padding:14px;font-size:14px;">Deliver 4K Badge Photo to Telegram</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderLinkTab() {
+  const p = state.profile;
+  const botUser = p.botUsername || 'VerifyMeTrustOSBot';
+  const myCode = `trustkey=${p.viewerTelegramId}`;
+  const claimLink = `https://t.me/${botUser}?start=claim_${p.viewerTelegramId}`;
+  const portfolio = p.portfolio || [];
+  const nodes = p.creationNodes || [];
+
+  const portHtml = portfolio.length
+    ? portfolio.map(({ link, target }) => `
+        <div class="list-item" style="display:flex;justify-content:space-between;align-items:center;">
+          <div style="display:flex;align-items:center;gap:10px;">
+            ${renderAvatar(target, 36)}
+            <div>
+              <div style="font-weight:600;">${esc(target.username ? '@' + target.username : target.displayName)}</div>
+              <div class="hint">${esc(link.relationType.replace('owned_', ''))} · ${link.verified ? 'Verified (' + esc(link.proofMethod) + ')' : 'Pending'}</div>
+            </div>
+          </div>
+          <span class="tag ${link.verified ? 'tag-solid' : ''}">${link.verified ? 'Verified' : 'Pending'}</span>
+        </div>
+      `).join('')
+    : `<div class="hint">No extra channels or bots linked yet.</div>`;
+
+  const nodesHtml = nodes.length
+    ? nodes.map((n) => `
+        <div class="list-item">
+          <b>${esc(n.title)}</b>
+          <div class="hint">${esc(n.anchorValue)}</div>
+        </div>
+      `).join('')
+    : `<div class="hint">No code or websites linked yet.</div>`;
+
+  return `
+    ${p.isSelf ? `
+      <div class="surface">
+        <div class="section-head">
+          <span class="section-title">1. Link a Telegram Bot</span>
+          <span class="tag tag-solid">Zero Tokens</span>
+        </div>
+        <div class="subtext" style="margin-bottom:8px;">
+          Type your @bot username to start a 5-minute claim session. Then forward the confirmation from @BotFather.
+        </div>
+        <div class="stack">
+          <input id="claimBotInput" type="text" placeholder="@your_bot" />
+          <button id="startBotClaimBtn" class="btn btn-primary">Start Claim Session</button>
+        </div>
+      </div>
+
+      <div class="surface">
+        <div class="section-head">
+          <span class="section-title">2. Link Channels &amp; Groups</span>
+          <span class="tag">Auto-Verify</span>
+        </div>
+        <div class="subtext">
+          Add <b>@${esc(botUser)}</b> as an Administrator to your channel or group. It auto-verifies immediately!
+        </div>
+      </div>
+
+      <div class="surface">
+        <div class="section-head">
+          <span class="section-title">3. Link Another Personal Account</span>
+        </div>
+        <div class="code-box">
+          <code>${esc(claimLink)}</code>
+          <button class="btn btn-secondary copy-btn" data-copy="${esc(claimLink)}">Copy</button>
+        </div>
+      </div>
+
+      <div class="surface">
+        <div class="section-head">
+          <span class="section-title">4. Prove GitHub / Domain</span>
+        </div>
+        <div class="subtext" style="margin-bottom:8px;">
+          Add <code>${esc(myCode)}</code> to your GitHub bio / website DNS TXT first:
+        </div>
+        <div class="stack">
+          <select id="anchorType">
+            <option value="git_commit">GitHub Profile or Repository URL</option>
+            <option value="domain">Website Domain (DNS TXT)</option>
+            <option value="orcid">ORCID Researcher ID</option>
+          </select>
+          <input id="anchorValue" type="text" placeholder="e.g. https://github.com/your_name" />
+          <button id="linkArtifactBtn" class="btn btn-primary">Verify &amp; Link</button>
+        </div>
+      </div>
+    ` : ''}
+
+    <div class="surface">
+      <div class="section-head"><span class="section-title">Linked Assets (${portfolio.length})</span></div>
+      ${portHtml}
+    </div>
+
+    <div class="surface">
+      <div class="section-head"><span class="section-title">Verified Work (${nodes.length})</span></div>
+      ${nodesHtml}
+    </div>
+  `;
+}
+
+function renderVouchTab() {
+  const p = state.profile;
+  const targetDefault = p.isSelf ? '' : (p.entity.username ? '@' + p.entity.username : String(p.entity.telegramId));
+
+  return `
+    <div class="surface">
+      <div class="section-head"><span class="section-title">Vouch or Report</span></div>
+      <div class="stack">
+        <input id="attestTarget" type="text" value="${esc(targetDefault)}" placeholder="@username or t.me/channel" />
+        <select id="attestPolarity">
+          <option value="positive">Vouch for this entity</option>
+          <option value="negative">Report scam / fraud (10⭐ bond)</option>
+        </select>
+        <input id="attestContext" type="text" placeholder="Reason (e.g. Delivered code on time)" />
+        <button id="submitAttestBtn" class="btn btn-primary">Submit</button>
+      </div>
+    </div>
+  `;
+}
+
+function openModal(title, bodyHtml) {
+  document.getElementById('modalTitle').textContent = title;
+  document.getElementById('modalBody').innerHTML = bodyHtml;
+  document.getElementById('modalOverlay').classList.remove('hidden');
+}
+
+function closeModal() {
+  document.getElementById('modalOverlay').classList.add('hidden');
+  applyTheme(state.profile?.entity?.cosmeticTier || 'standard');
+}
+
+function openMathSheet() {
+  haptic('light');
+  const specs = state.profile?.transparencySpecs;
+  if (!specs) return;
+
+  const cards = specs.axes.map((ax) => `
+    <div class="surface" style="margin-bottom:12px;">
+      <div style="font-weight:700;font-size:14px;color:var(--text);margin-bottom:4px;">${esc(ax.name)}</div>
+      <div class="mono" style="color:var(--gold);margin-bottom:6px;">Formula: ${esc(ax.formula)}</div>
+      <div class="subtext">${esc(ax.explanation)}</div>
+      <div class="hint" style="margin-top:6px;">Normalized Range: <code>${esc(ax.range)}</code></div>
+    </div>
+  `).join('');
+
+  openModal('🔬 Glass-Box Math Engine', `
+    <div class="subtext" style="margin-bottom:12px;">
+      <b>Architecture:</b> ${esc(specs.architecture)}<br/>
+      <b>Privacy Rule:</b> ${esc(specs.dataModel)}<br/>
+      Every score is derived from verifiable public artifacts and deterministic mathematical models.
+    </div>
+    ${cards}
+  `);
+}
+
+async function openFameSheet() {
+  haptic('light');
+  openModal('🏆 Telegram Hall of Fame', '<div class="skeleton"></div>');
+  try {
+    const res = await callEndpoint('profile', { action: 'get_fame' });
+    const list = res.fameList || [];
+
+    if (list.length === 0) {
+      document.getElementById('modalBody').innerHTML = '<div class="hint">No users have joined the Hall of Fame yet.</div>';
+      return;
+    }
+
+    const p1 = list[0];
+    const p2 = list[1];
+    const p3 = list[2];
+
+    const podiumHtml = `
+      <div class="podium-wrap">
+        ${p2 ? `
+          <div class="podium-col podium-2">
+            <div style="font-size:10px;font-weight:700;color:#38bdf8;margin-bottom:4px;">#2 SILVER</div>
+            <div class="podium-avatar">${renderAvatar(p2, 42)}</div>
+            <div class="podium-name">${esc(p2.publicName)}</div>
+            <div class="podium-fame" style="color:#38bdf8;">${p2.famePoints.toLocaleString()}</div>
+          </div>
+        ` : '<div></div>'}
+        ${p1 ? `
+          <div class="podium-col podium-1">
+            <div style="font-size:11px;font-weight:800;color:var(--gold);margin-bottom:4px;">👑 #1 SOVEREIGN</div>
+            <div class="podium-avatar">${renderAvatar(p1, 52)}</div>
+            <div class="podium-name" style="font-size:14px;">${esc(p1.publicName)}</div>
+            <div class="podium-fame" style="color:var(--gold);font-size:13px;">${p1.famePoints.toLocaleString()} pts</div>
+          </div>
+        ` : '<div></div>'}
+        ${p3 ? `
+          <div class="podium-col podium-3">
+            <div style="font-size:10px;font-weight:700;color:#10b981;margin-bottom:4px;">#3 BRONZE</div>
+            <div class="podium-avatar">${renderAvatar(p3, 42)}</div>
+            <div class="podium-name">${esc(p3.publicName)}</div>
+            <div class="podium-fame" style="color:#10b981;">${p3.famePoints.toLocaleString()}</div>
+          </div>
+        ` : '<div></div>'}
+      </div>
+    `;
+
+    const rest = list.slice(3).map((f) => {
+      const crown = f.customTitle
+        ? `<span class="tag tag-gold">⚡ ${esc(f.customTitle)}</span> `
+        : (f.tier.key !== 'standard' ? '👑 ' : '');
+      return `
+        <div class="list-item fame-row" data-q="${esc(f.username || '')}" style="cursor:pointer;display:flex;justify-content:space-between;align-items:center;">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <div style="font-weight:700;width:24px;color:var(--text-3);">#${f.rank}</div>
+            ${renderAvatar(f, 34)}
+            <div>
+              <div style="font-weight:600;">${crown}${esc(f.publicName)}</div>
+              <div class="hint">LVL ${f.level || 1} · ${esc(f.tier.name)} · 🔥 ${f.streakDays || 1}d</div>
+            </div>
+          </div>
+          <div style="font-weight:700;font-size:13.5px;">${f.famePoints.toLocaleString()} pts</div>
+        </div>
+      `;
+    }).join('');
+
+    document.getElementById('modalBody').innerHTML = `
+      <div class="subtext" style="margin-bottom:12px;">
+        Imperial Vault of verified reputations. Raw IDs are masked to protect user privacy.
+      </div>
+      ${podiumHtml}
+      ${rest}
+    `;
+
+    document.querySelectorAll('.fame-row').forEach((row) => {
+      row.onclick = () => {
+        if (row.dataset.q) {
+          closeModal();
+          loadProfile(row.dataset.q);
+        }
+      };
+    });
+  } catch (err) {
+    document.getElementById('modalBody').innerHTML = `<div class="hint">${esc(err.message)}</div>`;
+  }
+}
+
+function openStoreSheet() {
+  haptic('medium');
+  const p = state.profile;
+  const tiers = p.cosmeticTiers || {};
+  const currentKey = p.entity.cosmeticTier || 'standard';
+  const isCreator = p.isCreator;
+
+  const cards = Object.values(tiers)
+    .filter((t) => (!t.isCreatorOnly || isCreator) && (t.stars > 0 || t.isCreatorOnly))
+    .map((t) => {
+      const isOwned = currentKey === t.key;
+      const buttonLabel = isOwned
+        ? 'Equipped'
+        : isCreator
+        ? 'Equip Free (Creator)'
+        : 'Unlock';
+      const priceTag = isCreator
+        ? '<span style="color:#10b981;">FREE FOR YOU</span>'
+        : t.isCreatorOnly
+        ? '<span style="color:#ef4444;">CREATOR ONLY</span>'
+        : `${t.stars.toLocaleString()} ⭐`;
+
+      return `
+        <div class="surface tier-card" data-tier="${t.key}" style="border-color:${t.border};background:${t.bg};margin-bottom:12px;cursor:pointer;">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;">
+            <div>
+              <div style="font-weight:700;font-size:16px;color:${t.accent};">👑 ${esc(t.name)}</div>
+              <div class="subtext" style="margin-top:4px;">${esc(t.description)}</div>
+              <div class="hint" style="margin-top:6px;color:${t.accent};">+${t.fameBonus.toLocaleString()} Fame Points</div>
+            </div>
+            <div style="text-align:right;flex-shrink:0;margin-left:10px;">
+              <div style="font-weight:800;font-size:14px;">${priceTag}</div>
+              <button class="btn btn-primary buy-tier-btn" data-tier="${t.key}" ${isOwned ? 'disabled' : ''} style="margin-top:8px;">
+                ${buttonLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+  openModal('👑 Luxury Collectibles Store', `
+    <div class="subtext" style="margin-bottom:12px;">
+      ${isCreator ? '⚡ <b>Creator Status Active:</b> You have supreme access to equip any tier instantly free of charge.' : 'Tap any tier card to preview its full-app theme and glowing aura live.'}
+    </div>
+    ${cards}
+  `);
+
+  document.querySelectorAll('.tier-card').forEach((card) => {
+    card.onclick = () => {
+      haptic('light');
+      const tierKey = card.dataset.tier;
+      applyTheme(tierKey);
+      showToast(`Previewing ${tiers[tierKey]?.name} theme live`);
+    };
+  });
+
+  document.querySelectorAll('.buy-tier-btn').forEach((btn) => {
+    btn.onclick = async (e) => {
+      e.stopPropagation();
+      haptic('medium');
+      btn.disabled = true;
+      try {
+        const res = await callEndpoint('profile', { action: 'buy_cosmetic', tier: btn.dataset.tier });
+        if (res.freeEquipped) {
+          showToast(`Equipped ${res.tier.name} free!`);
+          closeModal();
+          loadProfile();
+        } else if (res.invoiceUrl && tg?.openInvoice) {
+          tg.openInvoice(res.invoiceUrl, (status) => {
+            showToast(`Invoice status: ${status}`);
+            if (status === 'paid') {
+              closeModal();
+              loadProfile();
+            }
+          });
+        }
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    };
+  });
+}
+
+async function openAdminSheet() {
+  haptic('medium');
+  openModal('⚡ Creator Supreme God Panel', '<div class="skeleton"></div>');
+  try {
+    const data = await callEndpoint('admin', { action: 'overview' });
+    state.adminData = data;
+    const myTgId = state.profile.viewerTelegramId;
+
+    document.getElementById('modalBody').innerHTML = `
+      <div class="surface" style="border-color:#ef4444;background:#180608;margin-bottom:14px;">
+        <div style="font-weight:700;color:#f87171;margin-bottom:6px;">⚡ Creator Supreme Overrides</div>
+        <div class="subtext" style="margin-bottom:10px;">Directly set custom titles, leaderboard rank, Fame points, and trust scores.</div>
+        <div class="stack">
+          <input id="godTargetId" type="text" value="${myTgId}" placeholder="Target Telegram ID" />
+          <input id="godTitle" type="text" value="⚡ PROTOCOL CREATOR & ARCHON" placeholder="Custom Title" />
+          <input id="godFame" type="number" value="10000000" placeholder="Fame Points" />
+          <div class="grid-2">
+            <input id="godScoreId" type="number" step="0.05" max="0.99" value="0.98" placeholder="Identity (0-0.99)" />
+            <input id="godScoreWork" type="number" step="0.05" max="0.99" value="0.98" placeholder="Work (0-0.99)" />
+          </div>
+          <button id="godSaveUserBtn" class="btn btn-primary" style="background:#ef4444;color:#fff;">Apply Supreme Overrides</button>
+        </div>
+      </div>
+
+      <div class="surface" style="margin-bottom:14px;border-color:#38bdf8;">
+        <div style="font-weight:700;color:#38bdf8;margin-bottom:6px;">🧹 Database Reset: Purge Test Users</div>
+        <div class="subtext" style="margin-bottom:10px;">Permanently delete fake seeded test accounts and restore the Hall of Fame.</div>
+        <button id="godPurgeTestUsersBtn" class="btn btn-secondary" style="border-color:#38bdf8;color:#38bdf8;width:100%;">Purge Fake Users &amp; Reset to Authentic</button>
+      </div>
+
+      <div class="surface" style="margin-bottom:14px;">
+        <div style="font-weight:700;margin-bottom:6px;">👑 Equip Creator Singularity Theme (Free)</div>
+        <div class="subtext" style="margin-bottom:10px;">Equip the exclusive Creator Singularity theme and aura across the entire bot.</div>
+        <button id="godEquipSingularityBtn" class="btn btn-primary" style="background:#f59e0b;color:#000;width:100%;">Equip Creator Singularity Theme</button>
+      </div>
+
+      <div class="surface" style="margin-bottom:14px;">
+        <div style="font-weight:700;margin-bottom:6px;">👑 Add New Luxury Shop Item (Zero-Code)</div>
+        <div class="stack">
+          <input id="newShopKey" type="text" placeholder="tier_key (e.g. emerald_god)" />
+          <input id="newShopName" type="text" placeholder="Display Name (e.g. Emerald God Aura)" />
+          <input id="newShopStars" type="number" placeholder="Stars Price (e.g. 50000)" />
+          <input id="newShopFame" type="number" placeholder="Fame Points Awarded (e.g. 500000)" />
+          <textarea id="newShopDesc" rows="2" placeholder="Description..."></textarea>
+          <button id="godCreateShopBtn" class="btn btn-secondary">Publish to Store Instantly</button>
+        </div>
+      </div>
+
+      <div class="surface">
+        <div style="font-weight:700;margin-bottom:6px;">🛡️ Moderation: Ban User</div>
+        <div class="stack">
+          <input id="banTargetId" type="text" placeholder="Telegram ID to Ban" />
+          <div class="grid-2">
+            <button id="banUserBtn" class="btn btn-danger">Ban &amp; Delist</button>
+            <button id="unbanUserBtn" class="btn btn-secondary">Unban</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.getElementById('godPurgeTestUsersBtn').onclick = async () => {
+      haptic('heavy');
+      try {
+        const res = await callEndpoint('admin', { action: 'purge_test_users' });
+        showToast(res.message);
+        closeModal();
+        loadProfile();
+      } catch (err) {
+        showToast(err.message);
+      }
+    };
+
+    document.getElementById('godEquipSingularityBtn').onclick = async () => {
+      haptic('heavy');
+      try {
+        await callEndpoint('admin', { action: 'equip_free_cosmetic', tierKey: 'singularity' });
+        showToast('Creator Singularity Theme Equipped!');
+        closeModal();
+        loadProfile();
+      } catch (err) {
+        showToast(err.message);
+      }
+    };
+
+    document.getElementById('godSaveUserBtn').onclick = async () => {
+      const targetTelegramId = document.getElementById('godTargetId').value.trim();
+      const customTitle = document.getElementById('godTitle').value.trim();
+      const famePoints = document.getElementById('godFame').value.trim();
+      const idScore = document.getElementById('godScoreId').value.trim();
+      const workScore = document.getElementById('godScoreWork').value.trim();
+
+      const vectorOverrides = {};
+      if (idScore) vectorOverrides.identity = Number(idScore);
+      if (workScore) vectorOverrides.creation = Number(workScore);
+
+      haptic('medium');
+      try {
+        await callEndpoint('admin', {
+          action: 'god_edit_user',
+          targetTelegramId,
+          customTitle: customTitle || undefined,
+          famePoints: famePoints ? Number(famePoints) : undefined,
+          vectorOverrides: Object.keys(vectorOverrides).length ? vectorOverrides : undefined,
+        });
+        showToast('Supreme overrides applied!');
+        closeModal();
+        loadProfile();
+      } catch (err) {
+        showToast(err.message);
+      }
+    };
+
+    document.getElementById('godCreateShopBtn').onclick = async () => {
+      const tierKey = document.getElementById('newShopKey').value.trim();
+      const name = document.getElementById('newShopName').value.trim();
+      const stars = document.getElementById('newShopStars').value.trim();
+      const fameBonus = document.getElementById('newShopFame').value.trim();
+      const description = document.getElementById('newShopDesc').value.trim();
+
+      haptic('medium');
+      try {
+        await callEndpoint('admin', {
+          action: 'create_shop_item',
+          tierKey,
+          name,
+          stars,
+          fameBonus,
+          description,
+        });
+        showToast('New shop item published to Store live!');
+        closeModal();
+        loadProfile();
+      } catch (err) {
+        showToast(err.message);
+      }
+    };
+
+    document.getElementById('banUserBtn').onclick = async () => {
+      const targetTelegramId = document.getElementById('banTargetId').value.trim();
+      haptic('heavy');
+      try {
+        await callEndpoint('admin', { action: 'set_user_ban', targetTelegramId, isBanned: true });
+        showToast('User banned and delisted from Hall of Fame.');
+      } catch (err) {
+        showToast(err.message);
+      }
+    };
+
+    document.getElementById('unbanUserBtn').onclick = async () => {
+      const targetTelegramId = document.getElementById('banTargetId').value.trim();
+      haptic('light');
+      try {
+        await callEndpoint('admin', { action: 'set_user_ban', targetTelegramId, isBanned: false });
+        showToast('User unbanned.');
+      } catch (err) {
+        showToast(err.message);
+      }
+    };
+  } catch (err) {
+    document.getElementById('modalBody').innerHTML = `<div class="hint">${esc(err.message)}</div>`;
+  }
+}
+
+function renderTab() {
+  if (!state.profile) return;
+  const container = document.getElementById('tabContent');
+  container.classList.remove('fade-in');
+  void container.offsetWidth;
+  container.classList.add('fade-in');
+
+  if (state.activeTab === 'trust') container.innerHTML = renderTrustTab();
+  else if (state.activeTab === 'link') container.innerHTML = renderLinkTab();
+  else if (state.activeTab === 'vouch') container.innerHTML = renderVouchTab();
+  bindTabEvents();
+}
+
+function bindTabEvents() {
+  document.querySelectorAll('.copy-btn').forEach((btn) => {
+    btn.onclick = async () => {
+      haptic('light');
+      await navigator.clipboard?.writeText(btn.dataset.copy);
+      showToast('Copied to clipboard');
+    };
+  });
+
+  // Direct-to-Chat 4K PNG Photo Delivery
+  const sendBadgeToChatBtn = document.getElementById('sendBadgeToChatBtn');
+  if (sendBadgeToChatBtn) {
+    sendBadgeToChatBtn.onclick = async () => {
+      haptic('medium');
+      sendBadgeToChatBtn.disabled = true;
+      sendBadgeToChatBtn.textContent = 'Rendering 4K Credential Photo...';
+      try {
+        const svgContainer = document.getElementById('proofPackSvgContainer');
+        const svg = svgContainer.querySelector('svg');
+        const serializer = new XMLSerializer();
+        let svgStr = serializer.serializeToString(svg);
+        svgStr = svgStr.replace(/&AMP;/gi, '&amp;');
+
+        sendBadgeToChatBtn.textContent = 'Sending Photo to Telegram Chat...';
+        let b64Png = null;
+        try {
+          b64Png = await rasterizeSvgToBase64Png(svgStr);
+        } catch {}
+
+        await callEndpoint('profile', {
+          action: 'send_badge_to_chat',
+          pngBase64: b64Png || undefined,
+        });
+        showToast('4K Badge photo delivered directly to your Telegram chat!');
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        sendBadgeToChatBtn.disabled = false;
+        sendBadgeToChatBtn.textContent = 'Deliver 4K Badge Photo to Telegram';
+      }
+    };
+  }
+
+  const certBtn = document.getElementById('sendCertBtn');
+  if (certBtn) {
+    certBtn.onclick = async () => {
+      haptic('medium');
+      certBtn.disabled = true;
+      try {
+        await callEndpoint('profile', { action: 'send_certificate' });
+        showToast('Certificate sent to your chat!');
+      } catch (e) {
+        showToast(e.message);
+      } finally {
+        certBtn.disabled = false;
+      }
+    };
+  }
+
+  const startBotClaimBtn = document.getElementById('startBotClaimBtn');
+  if (startBotClaimBtn) {
+    startBotClaimBtn.onclick = async () => {
+      const botUsername = document.getElementById('claimBotInput').value.trim();
+      if (!botUsername) return showToast('Enter your @bot username');
+      haptic('medium');
+      startBotClaimBtn.disabled = true;
+      try {
+        const res = await callEndpoint('profile', { action: 'start_bot_claim', botUsername });
+        showToast(`Challenge active! Forward message for @${res.botClaimSession.botUsername} from @BotFather.`);
+      } catch (e) {
+        showToast(e.message);
+      } finally {
+        startBotClaimBtn.disabled = false;
+      }
+    };
+  }
+
+  const linkBtn = document.getElementById('linkArtifactBtn');
+  if (linkBtn) {
+    linkBtn.onclick = async () => {
+      const anchorType = document.getElementById('anchorType').value;
+      const anchorValue = document.getElementById('anchorValue').value.trim();
+      if (!anchorValue) return showToast('Enter link or ID first');
+      haptic('light');
+      linkBtn.disabled = true;
+      try {
+        state.profile = await callEndpoint('profile', { action: 'link_artifact', anchorType, anchorValue });
+        renderHeader();
+        renderTab();
+        showToast('Verified and linked!');
+      } catch (e) {
+        showToast(e.message);
+      } finally {
+        linkBtn.disabled = false;
+      }
+    };
+  }
+
+  const attestBtn = document.getElementById('submitAttestBtn');
+  if (attestBtn) {
+    attestBtn.onclick = async () => {
+      const targetQuery = document.getElementById('attestTarget').value.trim();
+      const polarity = document.getElementById('attestPolarity').value;
+      const contextRef = document.getElementById('attestContext').value.trim();
+      haptic('medium');
+      try {
+        const res = await callEndpoint('attest', { targetQuery, polarity, contextRef });
+        if (res.requiresStarsBond && res.invoiceUrl && tg?.openInvoice) {
+          tg.openInvoice(res.invoiceUrl, (status) => {
+            showToast(`Bond: ${status}`);
+            if (status === 'paid') loadProfile(state.targetQuery);
+          });
+        } else {
+          showToast('Vouch recorded!');
+          loadProfile(state.targetQuery);
+        }
+      } catch (e) {
+        showToast(e.message);
+      }
+    };
+  }
+}
+
+async function loadProfile(targetQuery = '') {
+  document.getElementById('tabContent').innerHTML = `<div class="skeleton"></div>`;
+  try {
+    state.targetQuery = targetQuery;
+    state.profile = await callEndpoint('profile', targetQuery ? { action: 'get', targetQuery } : { action: 'get' });
+    renderHeader();
+    renderTab();
+  } catch (e) {
+    document.getElementById('tabContent').innerHTML = `<div class="surface">${esc(e.message)}</div>`;
+  }
+}
+
+document.getElementById('tabsNav').addEventListener('click', (ev) => {
+  const btn = ev.target.closest('.seg-btn');
+  if (!btn) return;
+  haptic('light');
+  document.querySelectorAll('.seg-btn').forEach((t) => t.classList.remove('active'));
+  btn.classList.add('active');
+  state.activeTab = btn.dataset.tab;
+  renderTab();
+});
+
+document.getElementById('openMathBtn').onclick = openMathSheet;
+document.getElementById('openFameBtn').onclick = openFameSheet;
+document.getElementById('openStoreBtn').onclick = openStoreSheet;
+document.getElementById('openAdminBtn').onclick = openAdminSheet;
+document.getElementById('closeModalBtn').onclick = closeModal;
+document.getElementById('modalOverlay').onclick = (e) => {
+  if (e.target === document.getElementById('modalOverlay')) closeModal();
+};
+
+document.getElementById('searchBtn').onclick = () => {
+  haptic('light');
+  loadProfile(document.getElementById('searchQuery').value.trim());
+};
+
+document.getElementById('searchQuery').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    haptic('light');
+    loadProfile(document.getElementById('searchQuery').value.trim());
+  }
+});
+
+document.getElementById('meBtn').onclick = () => {
+  haptic('light');
+  document.getElementById('searchQuery').value = '';
+  loadProfile('');
+};
+
+loadProfile();
