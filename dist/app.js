@@ -1,4 +1,30 @@
 
+async function renderSvgToPngBlob(svgMarkup, scale = 2) {
+  const svgBlob = new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' });
+  const url = URL.createObjectURL(svgBlob);
+  try {
+    const img = new Image();
+    img.decoding = 'async';
+    await new Promise((resolve, reject) => {
+      img.onload = resolve;
+      img.onerror = () => reject(new Error('Failed to rasterize passport image'));
+      img.src = url;
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = (img.naturalWidth || 920) * scale;
+    canvas.height = (img.naturalHeight || 1120) * scale;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+
 function injectCustomPortraitIntoSvg(svgMarkup, portraitDataUri) {
   if (!portraitDataUri || !svgMarkup) return svgMarkup;
   const imgTag = `<g id="passportAvatarSlot"><image href="${portraitDataUri}" x="56" y="166" width="132" height="132" clip-path="url(#avatarClip)" preserveAspectRatio="xMidYMid slice"/></g>`;
