@@ -6,7 +6,8 @@
     "esbuild": "^0.25.12"
   },
   "scripts": {
-    "deploy": "tgcloud push",
+    "build": "esbuild tooling/mldsa-verifier.js --bundle --format=esm --platform=neutral --outfile=dist/mldsa-verifier.js && esbuild tooling/mldsa-verifier.js --bundle --format=esm --platform=neutral --outfile=tgcloud/lib/mldsa_bundle.js",
+    "deploy": "npm run build && tgcloud push",
     "status": "tgcloud status",
     "run": "tgcloud run",
     "test:pqc": "node --test tooling/pqc.test.mjs",
@@ -15,5 +16,6 @@
   },
   "dependencies": {
     "@noble/post-quantum": "^0.7.0"
-  }
+  },
+  "type": "module"
 }

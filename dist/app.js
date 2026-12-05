@@ -37,53 +37,8 @@ function callEndpoint(name, input = {}) {
 }
 
 
-const TRUSTKEY_ISSUER_URL = "https://essay-legislative-dpi-hoped.trycloudflare.com";
-
-function canonicalizeCredential(value) {
-  if (Array.isArray(value)) return value.map(canonicalizeCredential);
-  if (value && typeof value === 'object') {
-    const result = {};
-    for (const key of Object.keys(value).sort()) {
-      if (value[key] !== undefined) {
-        result[key] = canonicalizeCredential(value[key]);
-      }
-    }
-    return result;
-  }
-  return value;
-}
-
-function credentialBase64UrlToBytes(value) {
-  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]+$/.test(value)) {
-    throw new Error('Invalid Base64URL credential data.');
-  }
-  const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
-  const padded = normalized + '='.repeat((4 - normalized.length % 4) % 4);
-  const binary = atob(padded);
-  return Uint8Array.from(binary, ch => ch.charCodeAt(0));
-}
-
-async function issuerFetch(path, options = {}) {
-  const response = await fetch(`${TRUSTKEY_ISSUER_URL}${path}`, {
-    ...options,
-    headers: {
-      Accept: 'application/json',
-      ...(options.headers || {}),
-    },
-    cache: 'no-store',
-  });
-
-  let data;
-  try {
-    data = await response.json();
-  } catch {
-    throw new Error('Issuer returned an invalid response.');
-  }
-
-  if (!response.ok) {
-    throw new Error(data?.error || `Issuer request failed (${response.status}).`);
-  }
-  return data;
+async function issuerFetch(action, payload = {}) {
+  return callEndpoint('issuer_authority', { action, ...payload });
 }
 
 async function issueAndVerifyCredential() {
@@ -101,7 +56,7 @@ async function issueAndVerifyCredential() {
   status.textContent = 'Authenticating and requesting signed credential…';
 
   try {
-    const keyData = await issuerFetch('/v1/keys');
+    const keyData = await issuerFetch('keys');
     const keys = keyData?.keys;
 
     if (!Array.isArray(keys) || keys.length !== 1) {
@@ -121,11 +76,7 @@ async function issueAndVerifyCredential() {
 
     status.textContent = 'Requesting credential from the authenticated issuer…';
 
-    const issued = await issuerFetch('/v1/issue', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rawInitData: tg.initData }),
-    });
+    const issued = await issuerFetch('issue', { rawInitData: tg.initData });
 
     if (
       issued.algorithm !== 'ML-DSA-65' ||

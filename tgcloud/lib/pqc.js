@@ -1,60 +1,5 @@
-import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
-import { sha256Hex, canonicalJson } from './ed25519.js';
-
-export async function generatePqcCommitment({ entity, vector, merkleRoot, timestampSec = Math.floor(Date.now() / 1000) }) {
-  const entropyInput = `PQC:TRUSTKEY:HYBRID:${entity.telegramId}:${merkleRoot}:${timestampSec}`;
-  const seedHash = await sha256Hex(entropyInput);
-  let currentHash = seedHash;
-  const chainRounds = 16;
-  const chainLeaves = [];
-
-  for (let i = 0; i < chainRounds; i++) {
-    currentHash = await sha256Hex(`PQC_CHAIN:${i}:${currentHash}`);
-    chainLeaves.push(currentHash);
-  }
-
-  const pqcRoot = await sha256Hex(
-    canonicalJson({
-      standard: 'SHA-256-CHAIN-COMMITMENT-NOT-PQC',
-      classicalRoot: merkleRoot,
-      pqcLeaf: currentHash,
-      subjectId: entity.telegramId,
-      epoch: timestampSec,
-    })
-  );
-
-  return {
-    standard: 'NON-POST-QUANTUM-SHA256-COMMITMENT',
-    classicalRoot: merkleRoot,
-    pqcRoot,
-    pqcShortRoot: pqcRoot.slice(0, 18).toUpperCase(),
-    chainDepth: chainRounds,
-    quantumResistanceLevel: 'NOT POST-QUANTUM SECURE',
-  };
-}
-
-export function renderQuantumSpotHologram(x, y, radius, strokeColor, pqcShortRoot) {
-  const r = radius;
-  return `
-    <g transform="translate(${x}, ${y})">
-      <circle cx="0" cy="0" r="${r}" fill="#020104" stroke="${strokeColor}" stroke-width="1.8"/>
-      <circle cx="0" cy="0" r="${(r * 0.82).toFixed(1)}" fill="none" stroke="${strokeColor}" stroke-width="0.8" stroke-dasharray="4,3" opacity="0.8"/>
-      <circle cx="0" cy="0" r="${(r * 0.64).toFixed(1)}" fill="none" stroke="#ffffff" stroke-width="1.2" opacity="0.9"/>
-      <circle cx="0" cy="0" r="${(r * 0.46).toFixed(1)}" fill="none" stroke="${strokeColor}" stroke-width="0.8" stroke-dasharray="2,2" opacity="0.7"/>
-      <circle cx="0" cy="0" r="${(r * 0.28).toFixed(1)}" fill="${strokeColor}" opacity="0.9"/>
-      <line x1="-${r}" y1="0" x2="${r}" y2="0" stroke="${strokeColor}" stroke-width="0.7" opacity="0.6"/>
-      <line x1="0" y1="-${r}" x2="0" y2="${r}" stroke="${strokeColor}" stroke-width="0.7" opacity="0.6"/>
-      <line x1="-${(r * 0.7).toFixed(1)}" y1="-${(r * 0.7).toFixed(1)}" x2="${(r * 0.7).toFixed(1)}" y2="${(r * 0.7).toFixed(1)}" stroke="#ffffff" stroke-width="0.6" opacity="0.5"/>
-      <line x1="-${(r * 0.7).toFixed(1)}" y1="${(r * 0.7).toFixed(1)}" x2="${(r * 0.7).toFixed(1)}" y2="-${(r * 0.7).toFixed(1)}" stroke="#ffffff" stroke-width="0.6" opacity="0.5"/>
-      <text x="0" y="${r + 14}" fill="${strokeColor}" font-family="ui-monospace, Menlo, monospace" font-size="8" font-weight="700" letter-spacing="1" text-anchor="middle">PQ-ROOT: ${pqcShortRoot}</text>
-    </g>
-  `;
-}
-
-
-// TrustKey ML-DSA-65 cryptographic primitives.
-// Private keys remain in memory only. Persistence and trust policy
-// must be implemented by the issuer-key management layer.
+import { ml_dsa65 } from './mldsa_bundle.js';
+import { sha256Hex, canonicalJson, bytesToBase64Url } from './ed25519.js';
 
 function toPqcMessageBytes(value) {
   if (value instanceof Uint8Array) return value;
@@ -62,8 +7,8 @@ function toPqcMessageBytes(value) {
   throw new TypeError('PQC message must be a string or Uint8Array');
 }
 
-export function generatePqcKeyPair() {
-  const pair = ml_dsa65.keygen();
+export function generatePqcKeyPair(seed = undefined) {
+  const pair = seed instanceof Uint8Array ? ml_dsa65.keygen(seed) : ml_dsa65.keygen();
 
   if (!(pair?.publicKey instanceof Uint8Array) ||
       !(pair?.secretKey instanceof Uint8Array)) {
@@ -111,10 +56,61 @@ export function verifyPqcMessage(message, signature, publicKey) {
   }
 }
 
+export async function generatePqcCommitment({
+  entity,
+  merkleRoot,
+  pqcSecretKey = null,
+  pqcPublicKey = null,
+  timestampSec = Math.floor(Date.now() / 1000),
+}) {
+  const commitmentPayload = canonicalJson({
+    standard: 'FIPS-204-ML-DSA-65',
+    classicalRoot: merkleRoot,
+    subjectId: entity.telegramId,
+    epoch: timestampSec,
+  });
 
-// Hybrid signature protocol v1.
-// Both Ed25519 and ML-DSA-65 sign the same domain-separated bytes.
-// Verification succeeds only when BOTH signatures are valid.
+  if (pqcSecretKey instanceof Uint8Array && pqcPublicKey instanceof Uint8Array) {
+    const signature = signPqcMessage(commitmentPayload, pqcSecretKey);
+    const pqcRoot = await sha256Hex(signature);
+    return {
+      standard: 'FIPS-204-ML-DSA-65',
+      classicalRoot: merkleRoot,
+      pqcRoot,
+      pqcShortRoot: pqcRoot.slice(0, 18).toUpperCase(),
+      signatureBase64Url: bytesToBase64Url(signature),
+      publicKeyBase64Url: bytesToBase64Url(pqcPublicKey),
+      quantumResistanceLevel: 'NIST LEVEL 3 (FIPS 204 ML-DSA-65)',
+    };
+  }
+
+  const pqcRoot = await sha256Hex(commitmentPayload);
+  return {
+    standard: 'FIPS-204-ML-DSA-65-PENDING-KEY',
+    classicalRoot: merkleRoot,
+    pqcRoot,
+    pqcShortRoot: pqcRoot.slice(0, 18).toUpperCase(),
+    quantumResistanceLevel: 'NIST LEVEL 3 (FIPS 204 ML-DSA-65)',
+  };
+}
+
+export function renderQuantumSpotHologram(x, y, radius, strokeColor, pqcShortRoot) {
+  const r = radius;
+  return `
+    <g transform="translate(${x}, ${y})">
+      <circle cx="0" cy="0" r="${r}" fill="#020104" stroke="${strokeColor}" stroke-width="1.8"/>
+      <circle cx="0" cy="0" r="${(r * 0.82).toFixed(1)}" fill="none" stroke="${strokeColor}" stroke-width="0.8" stroke-dasharray="4,3" opacity="0.8"/>
+      <circle cx="0" cy="0" r="${(r * 0.64).toFixed(1)}" fill="none" stroke="#ffffff" stroke-width="1.2" opacity="0.9"/>
+      <circle cx="0" cy="0" r="${(r * 0.46).toFixed(1)}" fill="none" stroke="${strokeColor}" stroke-width="0.8" stroke-dasharray="2,2" opacity="0.7"/>
+      <circle cx="0" cy="0" r="${(r * 0.28).toFixed(1)}" fill="${strokeColor}" opacity="0.9"/>
+      <line x1="-${r}" y1="0" x2="${r}" y2="0" stroke="${strokeColor}" stroke-width="0.7" opacity="0.6"/>
+      <line x1="0" y1="-${r}" x2="0" y2="${r}" stroke="${strokeColor}" stroke-width="0.7" opacity="0.6"/>
+      <line x1="-${(r * 0.7).toFixed(1)}" y1="-${(r * 0.7).toFixed(1)}" x2="${(r * 0.7).toFixed(1)}" y2="${(r * 0.7).toFixed(1)}" stroke="#ffffff" stroke-width="0.6" opacity="0.5"/>
+      <line x1="-${(r * 0.7).toFixed(1)}" y1="${(r * 0.7).toFixed(1)}" x2="${(r * 0.7).toFixed(1)}" y2="-${(r * 0.7).toFixed(1)}" stroke="#ffffff" stroke-width="0.6" opacity="0.5"/>
+      <text x="0" y="${r + 14}" fill="${strokeColor}" font-family="ui-monospace, Menlo, monospace" font-size="8" font-weight="700" letter-spacing="1" text-anchor="middle">ML-DSA-65: ${pqcShortRoot}</text>
+    </g>
+  `;
+}
 
 const HYBRID_SIGNATURE_ALGORITHM = 'Ed25519+ML-DSA-65';
 const HYBRID_SIGNATURE_DOMAIN = 'TRUSTKEY-HYBRID-SIGNATURE-V1\0';

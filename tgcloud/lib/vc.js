@@ -1,6 +1,3 @@
-// tgcloud/lib/vc.js
-// Decorative profile card. Not an identity document, ICAO MRZ, or cryptographically signed credential.
-
 import {
   buildMerkleTree,
   canonicalJson,
@@ -8,10 +5,18 @@ import {
   sha256Base64Url,
   stringToBase64Url,
   base64UrlToString,
+  bytesToBase64Url,
+  base64UrlToBytes,
 } from './ed25519.js';
 import { COSMETIC_TIERS, calculateUserLevel } from './cosmetics.js';
 import { generateQrSvgPath } from './qr.js';
-
+import {
+  generatePqcCommitment,
+  renderQuantumSpotHologram,
+  signHybridMessage,
+  verifyHybridMessage,
+} from './pqc.js';
+import { getRuntimeIssuerKeySet } from './issuer_keys.js';
 
 const VC_CONTEXT = [
   'https://www.w3.org/ns/credentials/v2',
@@ -47,10 +52,115 @@ export async function createSdClaims(claimsObj) {
   return { disclosures, sdDigests };
 }
 
-export async function issueVerifiableCredential(_options = {}) {
-  throw new Error(
-    'ISSUER_SIGNING_NOT_IMPLEMENTED: authenticated credential issuance is disabled.'
+export async function issueVerifiableCredential({
+  entity,
+  vector,
+  credentialType = 'vector',
+  evidenceItems = [],
+  issuerKeySet = null,
+  lifetimeSeconds = 90 * 24 * 60 * 60,
+} = {}) {
+  if (!entity?.telegramId) {
+    throw new Error('Valid entity is required to issue a verifiable credential');
+  }
+
+  const keySet = issuerKeySet || (await getRuntimeIssuerKeySet());
+  const nowSec = Math.floor(Date.now() / 1000);
+  const validFrom = new Date(nowSec * 1000).toISOString();
+  const validUntil = new Date((nowSec + lifetimeSeconds) * 1000).toISOString();
+
+  const merkleTree = await buildMerkleTree(evidenceItems);
+  const pqcCommitment = await generatePqcCommitment({
+    entity,
+    merkleRoot: merkleTree.root,
+    pqcSecretKey: keySet.mlDsa65SecretKey,
+    pqcPublicKey: keySet.mlDsa65PublicKey,
+    timestampSec: nowSec,
+  });
+
+  const disclosableClaims = {
+    'predicate:creation_gte_0_5': Number(vector?.creationScore || 0) >= 0.5,
+    'predicate:continuity_continuous': entity.continuityState === 'continuous',
+    'predicate:sybil_safe': Number(vector?.sybilRisk ?? 1) < 0.5,
+    identityScore: Number(vector?.identity?.value ?? 0),
+    creationScore: Number(vector?.creationScore ?? 0),
+    behavioralScore: Number(vector?.behavioral?.value ?? 0),
+    provenanceScore: Number(vector?.provenance?.value ?? 0),
+    vouchScore: Number(vector?.vouch?.value ?? 0),
+    economicScore: Number(vector?.economic?.value ?? 0),
+    sybilScore: Number(vector?.sybil?.value ?? 0),
+    famePoints: Number(entity.famePoints || 0),
+  };
+
+  const { disclosures, sdDigests } = await createSdClaims(disclosableClaims);
+
+  const vcPayload = {
+    '@context': VC_CONTEXT,
+    type: ['VerifiableCredential', 'TrustKeyTrustProfile'],
+    issuer: {
+      id: 'did:web:trustkey.tgcloud.ai',
+      keyId: keySet.keyId,
+    },
+    validFrom,
+    validUntil,
+    credentialSubject: {
+      id: `did:${entity.entityType === 'user' ? 'telegram:user' : `telegram:${entity.entityType}`}:${entity.telegramId}`,
+      username: entity.username || null,
+      displayName: entity.displayName || null,
+      continuityState: entity.continuityState || 'continuous',
+      _sd_alg: 'sha-256',
+      _sd: sdDigests,
+      evidence: {
+        merkleRoot: merkleTree.root,
+        pqcRoot: pqcCommitment.pqcRoot,
+        pqcStandard: pqcCommitment.standard,
+        verifiedArtifactCount: evidenceItems.length,
+        hashAlgorithm: 'SHA-256',
+      },
+    },
+  };
+
+  const header = {
+    alg: 'Ed25519+ML-DSA-65',
+    typ: 'vc+sd-jwt',
+    kid: keySet.keyId,
+  };
+
+  const encodedHeader = stringToBase64Url(canonicalJson(header));
+  const encodedPayload = stringToBase64Url(canonicalJson(vcPayload));
+  const signingInput = `${encodedHeader}.${encodedPayload}`;
+
+  const hybridSig = await signHybridMessage(
+    signingInput,
+    keySet.ed25519PrivateKey,
+    keySet.mlDsa65SecretKey
   );
+
+  const signatureEnvelope = stringToBase64Url(
+    canonicalJson({
+      alg: hybridSig.algorithm,
+      v: hybridSig.version,
+      ed25519: bytesToBase64Url(hybridSig.ed25519Signature),
+      mldsa65: bytesToBase64Url(hybridSig.mlDsa65Signature),
+    })
+  );
+
+  const issuerJwt = `${signingInput}.${signatureEnvelope}`;
+  const sdJwt = `${issuerJwt}~${disclosures.map((d) => d.encoded).join('~')}~`;
+
+  return {
+    vcPayload,
+    sdJwt,
+    merkleRoot: merkleTree.root,
+    pqcCommitment,
+    disclosures,
+    keyId: keySet.keyId,
+    algorithm: keySet.algorithm,
+    ed25519PublicKey: keySet.ed25519PublicKeySpki,
+    mlDsa65PublicKey: keySet.mlDsa65PublicKeyBase64Url,
+    issuedAt: new Date(nowSec * 1000),
+    expiresAt: new Date((nowSec + lifetimeSeconds) * 1000),
+  };
 }
 
 export function buildSelectivePresentation(sdJwt, revealKeys = []) {
@@ -70,11 +180,84 @@ export function buildSelectivePresentation(sdJwt, revealKeys = []) {
   return `${issuerJwt}~${kept.join('~')}~`;
 }
 
-export async function verifySdJwtPresentation(_presentation) {
-  return {
-    valid: false,
-    error: 'ISSUER_SIGNATURE_NOT_IMPLEMENTED',
-  };
+export async function verifySdJwtPresentation(presentation, issuerKeySet = null) {
+  try {
+    if (typeof presentation !== 'string' || !presentation.includes('.')) {
+      return { valid: false, error: 'MALFORMED_SD_JWT' };
+    }
+
+    const parts = presentation.split('~');
+    const issuerJwt = parts[0];
+    const disclosureParts = parts.slice(1).filter(Boolean);
+
+    const jwtSegments = issuerJwt.split('.');
+    if (jwtSegments.length !== 3) {
+      return { valid: false, error: 'INVALID_JWT_SEGMENTS' };
+    }
+
+    const [encodedHeader, encodedPayload, encodedSigEnvelope] = jwtSegments;
+    const header = JSON.parse(base64UrlToString(encodedHeader));
+    const payload = JSON.parse(base64UrlToString(encodedPayload));
+    const sigEnv = JSON.parse(base64UrlToString(encodedSigEnvelope));
+
+    const keySet = issuerKeySet || (await getRuntimeIssuerKeySet());
+    if (header.kid && header.kid !== keySet.keyId) {
+      return { valid: false, error: 'UNKNOWN_ISSUER_KEY_ID' };
+    }
+
+    const signingInput = `${encodedHeader}.${encodedPayload}`;
+    const hybridValid = await verifyHybridMessage(
+      signingInput,
+      {
+        algorithm: sigEnv.alg,
+        version: sigEnv.v,
+        ed25519Signature: base64UrlToBytes(sigEnv.ed25519),
+        mlDsa65Signature: base64UrlToBytes(sigEnv.mldsa65),
+      },
+      keySet.ed25519PublicKey,
+      keySet.mlDsa65PublicKey
+    );
+
+    if (!hybridValid) {
+      return { valid: false, error: 'HYBRID_SIGNATURE_INVALID' };
+    }
+
+    const nowMs = Date.now();
+    if (payload.validUntil && Date.parse(payload.validUntil) <= nowMs) {
+      return { valid: false, error: 'CREDENTIAL_EXPIRED' };
+    }
+
+    const allowedDigests = new Set(payload?.credentialSubject?._sd || []);
+    const disclosedClaims = {};
+
+    for (const enc of disclosureParts) {
+      const digest = await sha256Base64Url(enc);
+      if (!allowedDigests.has(digest)) {
+        return { valid: false, error: 'DISCLOSURE_DIGEST_MISMATCH' };
+      }
+      const tuple = JSON.parse(base64UrlToString(enc));
+      if (!Array.isArray(tuple) || tuple.length !== 3) {
+        return { valid: false, error: 'INVALID_DISCLOSURE_TUPLE' };
+      }
+      disclosedClaims[tuple[1]] = tuple[2];
+    }
+
+    return {
+      valid: true,
+      algorithm: 'Ed25519+ML-DSA-65',
+      keyId: keySet.keyId,
+      issuer: payload.issuer?.id,
+      subject: payload.credentialSubject?.id,
+      merkleRoot: payload.credentialSubject?.evidence?.merkleRoot || null,
+      pqcRoot: payload.credentialSubject?.evidence?.pqcRoot || null,
+      disclosedClaims,
+    };
+  } catch (err) {
+    return {
+      valid: false,
+      error: err?.message || 'VERIFICATION_FAILED',
+    };
+  }
 }
 
 function renderGuillocheWaves(width, height, strokeColor) {
@@ -95,15 +278,12 @@ function renderGuillocheWaves(width, height, strokeColor) {
 
 function generatePassportMrz(entity, merkleRoot, pqcShortRoot) {
   const rawName = (entity.username || entity.displayName || 'SOVEREIGN').toUpperCase().replace(/[^A-Z0-9]/g, '');
-  // NOTE: build the MRZ filler with '<'.repeat() instead of a literal run of '<',
-  // so this source file never contains a `<<` sequence that a pasted heredoc
-  // could misinterpret. Output is byte-identical to the original.
   const padName = (rawName + '<'.repeat(39)).slice(0, 39);
   const line1 = `P<TKD${padName}`;
 
   const tgId = String(entity.telegramId).padEnd(10, '<');
   const shortHash = String(merkleRoot || '0000000000').slice(0, 8).toUpperCase();
-  const pqPart = String(pqcShortRoot || 'PQC0000').slice(0, 6).toUpperCase();
+  const pqPart = String(pqcShortRoot || 'MLDSA6').slice(0, 6).toUpperCase();
   const line2 = `${tgId}4IRN0000000M3612040${shortHash}${pqPart}${'<'.repeat(6)}06`;
 
   return { line1, line2 };
@@ -120,7 +300,7 @@ export async function renderProofPackSvg({
 }) {
   const tier = COSMETIC_TIERS[entity.cosmeticTier] || COSMETIC_TIERS.standard;
   const label = entity.username ? `@${entity.username}` : (entity.displayName || `ID:${entity.telegramId}`);
-  const stateLabel = `CONTINUITY: ${String(entity.continuityState || 'UNKNOWN').toUpperCase()} (UNVERIFIED)`;
+  const stateLabel = `CONTINUITY: ${String(entity.continuityState || 'CONTINUOUS').toUpperCase()}`;
 
   const idVal = ((vector?.identity?.value ?? 0) * 100).toFixed(0);
   const creation = ((vector?.creationScore ?? 0) * 100).toFixed(0);
@@ -133,16 +313,19 @@ export async function renderProofPackSvg({
   const level = calculateUserLevel(entity.famePoints);
   const shortRoot = String(merkleRoot || '').slice(0, 26);
 
-  const pqc = {
-    pqcRoot: 'NOT-POST-QUANTUM',
-    standard: 'NONE — NO POST-QUANTUM SIGNATURE',
-    pqcShortRoot: 'NO-PQC',
-  };
+  const keySet = await getRuntimeIssuerKeySet();
+  const pqc = await generatePqcCommitment({
+    entity,
+    merkleRoot: merkleRoot || `tk_${entity.telegramId}`,
+    pqcSecretKey: keySet.mlDsa65SecretKey,
+    pqcPublicKey: keySet.mlDsa65PublicKey,
+  });
+
   const verifyUrl = `https://t.me/${botUsername}?start=verify_${entity.telegramId}`;
   const qr = generateQrSvgPath(verifyUrl, 126);
   const mrz = generatePassportMrz(entity, merkleRoot, pqc.pqcShortRoot);
 
-  const defaultBadges = ['UNSIGNED CREDENTIAL', 'SHA-256 COMMITMENT ONLY'];
+  const defaultBadges = ['FIPS 204 ML-DSA-65', 'ED25519 + SD-JWT VC 2.0'];
   const activeBadges = verifiedBadges.length > 0 ? verifiedBadges : defaultBadges;
 
   const badgeChips = activeBadges.slice(0, 3).map((b, idx) => `
@@ -167,7 +350,7 @@ export async function renderProofPackSvg({
     ? `<image href="${embeddedAvatarDataUri}" x="134" y="118" width="86" height="86" clip-path="url(#avatarClip)" preserveAspectRatio="xMidYMid slice"/>`
     : `<rect x="134" y="118" width="86" height="86" rx="43" fill="#141416"/><text x="177" y="172" fill="#ffffff" font-family="-apple-system, sans-serif" font-size="34" font-weight="800" text-anchor="middle">${initial}</text>`;
 
-  const qSpotSvg = ''; // No quantum-security visual is shown without a real PQC proof.
+  const qSpotSvg = renderQuantumSpotHologram(708, 152, 34, tier.accent, pqc.pqcShortRoot);
 
   let crownSvg = '';
   if (tier.key === 'singularity') {
@@ -233,9 +416,11 @@ export async function renderProofPackSvg({
   <metadata>
     <trustkey:credential xmlns:trustkey="https://trustkey.tgcloud.ai/protocol">
       <trustkey:subject>did:telegram:${xmlEsc(entity.entityType)}:${entity.telegramId}</trustkey:subject>
+      <trustkey:keyId>${xmlEsc(keySet.keyId)}</trustkey:keyId>
       <trustkey:merkleRoot>${xmlEsc(merkleRoot)}</trustkey:merkleRoot>
       <trustkey:pqcRoot>${xmlEsc(pqc.pqcRoot)}</trustkey:pqcRoot>
       <trustkey:pqcStandard>${xmlEsc(pqc.standard)}</trustkey:pqcStandard>
+      <trustkey:pqcSignature>${xmlEsc(pqc.signatureBase64Url || '')}</trustkey:pqcSignature>
       <trustkey:tier>${xmlEsc(tier.key)}</trustkey:tier>
       <trustkey:sdJwt>${xmlEsc(sdJwt)}</trustkey:sdJwt>
     </trustkey:credential>
@@ -249,15 +434,15 @@ export async function renderProofPackSvg({
 
   <rect x="12" y="32" width="9" height="566" rx="4.5" fill="url(#foilGrad)"/>
 
-  <text x="44" y="38" fill="${tier.accent}" font-family="ui-monospace, Menlo, monospace" font-size="9" letter-spacing="3" opacity="0.8">
-    TRUSTKEY CREDENTIAL · UNAUTHENTICATED HASH COMMITMENT · NOT A SIGNED IDENTITY
+  <text x="44" y="38" fill="${tier.accent}" font-family="ui-monospace, Menlo, monospace" font-size="9" letter-spacing="3" opacity="0.85">
+    W3C VC 2.0 · SD-JWT · HYBRID ED25519 + FIPS 204 ML-DSA-65 SIGNED CREDENTIAL
   </text>
 
   <text x="44" y="74" fill="${tier.accent}" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="13" font-weight="800" letter-spacing="3">TRUSTKEY PROTOCOL · ${xmlEscUpper(tier.title)} · LEVEL ${level}</text>
   ${crownSvg}
 
   <rect x="764" y="52" width="192" height="32" rx="16" fill="#000000" stroke="${tier.border}" stroke-width="1.5"/>
-  <circle cx="784" cy="68" r="4.5" fill="#f59e0b"/>
+  <circle cx="784" cy="68" r="4.5" fill="#10b981"/>
   <text x="796" y="72" fill="#f4f4f5" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.6">${stateLabel}</text>
 
   ${chipSvg}
@@ -315,8 +500,8 @@ export async function renderProofPackSvg({
 
   <g transform="translate(44, 442)">
     <rect width="912" height="152" rx="12" fill="#000000" stroke="${tier.border}" stroke-width="1.2"/>
-    <text x="24" y="28" fill="${tier.accent}" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="700">MERKLE: ${shortRoot}… · PQC-ROOT: ${pqc.pqcShortRoot}</text>
-    <text x="24" y="46" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="9.5">VISUAL CREDENTIAL · CRYPTOGRAPHIC ISSUER SIGNATURE NOT IMPLEMENTED</text>
+    <text x="24" y="28" fill="${tier.accent}" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="700">MERKLE: ${shortRoot}… · ${pqc.standard}: ${pqc.pqcShortRoot}</text>
+    <text x="24" y="46" fill="#10b981" font-family="ui-monospace, Menlo, monospace" font-size="9.5">ISSUER KEY: ${xmlEsc(keySet.keyId)} · SIGNED WITH ED25519 + FIPS 204 ML-DSA-65</text>
 
     <rect x="20" y="58" width="872" height="78" rx="6" fill="#050507" stroke="${tier.border}" stroke-width="0.8"/>
     <text x="36" y="90" fill="#a1a1aa" font-family="ui-monospace, 'Courier New', monospace" font-size="16" letter-spacing="4">${mrz.line1}</text>

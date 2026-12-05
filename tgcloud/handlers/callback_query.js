@@ -1,12 +1,19 @@
-// tgcloud/handlers/callback_query.js
 import { api, db, InputFile } from 'sdk';
-import { eq, desc } from 'sdk/db';
-import { creationNodes, credentials, entities } from '../schema.js';
+import { eq } from 'sdk/db';
+import { creationNodes } from '../schema.js';
 import { ensureEntityAndVector, recomputeTrustVector } from '../lib/vector.js';
 import { issueVerifiableCredential, renderProofPackSvg } from '../lib/vc.js';
 import { getPortfolioForEntity } from '../lib/portfolio.js';
-import { COSMETIC_TIERS, getHallOfFame } from '../lib/cosmetics.js';
+import { COSMETIC_TIERS, getAllCosmeticTiers, getHallOfFame } from '../lib/cosmetics.js';
 import { sendStarsInvoice } from '../lib/stars.js';
+import { createPurchaseIntent } from '../lib/purchases.js';
+
+function esc(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
 
 export default async function (cq) {
   const from = cq?.from;
@@ -32,10 +39,10 @@ export default async function (cq) {
     const p = (v) => `${Math.round((Number(v) || 0) * 100)}%`;
     const tier = COSMETIC_TIERS[entity.cosmeticTier] || COSMETIC_TIERS.standard;
 
-    const workLines = verifiedNodes.length ? verifiedNodes.map((n) => `• ${n.title}`).join('\n') : '• No external work linked yet';
-    const assetLines = verifiedAssets.length ? verifiedAssets.map((a) => `• ${a.target.username ? '@' + a.target.username : a.target.displayName}`).join('\n') : '• Primary account only';
-    const label = entity.username ? `@${entity.username}` : entity.displayName;
-    const crown = tier.key !== 'standard' ? `👑 <b>${tier.title}</b> · ` : '';
+    const workLines = verifiedNodes.length ? verifiedNodes.map((n) => `• ${esc(n.title)}`).join('\n') : '• No external work linked yet';
+    const assetLines = verifiedAssets.length ? verifiedAssets.map((a) => `• ${a.target.username ? '@' + esc(a.target.username) : esc(a.target.displayName)}`).join('\n') : '• Primary account only';
+    const label = entity.username ? `@${esc(entity.username)}` : esc(entity.displayName || entity.telegramId);
+    const crown = tier.key !== 'standard' ? `👑 <b>${esc(tier.title)}</b> · ` : '';
 
     await api.sendMessage({
       chat_id: chatId,
@@ -43,11 +50,10 @@ export default async function (cq) {
       disable_web_page_preview: true,
       text:
         `<b>TRUSTKEY PROFILE SNAPSHOT</b>\n` +
-        `<i>Informational profile snapshot. It is not a cryptographically signed credential.</i>\n\n` +
-        `<blockquote><b>Account:</b> ${crown}${label}\n<b>Continuity:</b> ${String(entity.continuityState || 'unknown').toUpperCase()} · <b>${entity.famePoints || 0} FAME</b>\n` +
+        `<blockquote><b>Account:</b> ${crown}${label}\n<b>Continuity:</b> ${esc(String(entity.continuityState || 'continuous').toUpperCase())} · <b>${(entity.famePoints || 0).toLocaleString()} FAME</b>\n` +
         `<b>Identity:</b> ${p(vector.identity.value)}  |  <b>Work:</b> ${p(vector.creation.value)}  |  <b>Behavior:</b> ${p(vector.behavioral.value)}</blockquote>\n\n` +
         `<blockquote expandable><b>Verified Work:</b>\n${workLines}\n\n<b>Linked Assets:</b>\n${assetLines}</blockquote>\n\n` +
-        `🔎 <a href="https://t.me/${me.username}?start=verify_${entity.telegramId}">Verify live with @${me.username}</a>`,
+        `🔎 <a href="https://t.me/${esc(me.username)}?start=verify_${entity.telegramId}">Verify live with @${esc(me.username)}</a>`,
     });
     return;
   }
@@ -55,16 +61,17 @@ export default async function (cq) {
   if (data === 'fame:list') {
     await api.answerCallbackQuery({ callback_query_id: cq.id });
     const fame = await getHallOfFame(10);
-    const lines = fame.map((f) => {
-      const crown = f.tier.key !== 'standard' ? '👑 ' : '';
-      const name = f.entity.username ? `@${f.entity.username}` : f.entity.displayName;
-      return `${f.rank}. ${crown}<b>${name}</b> — <code>${f.famePoints} pts</code> (${f.tier.name})`;
-    }).join('\n');
+    const lines = fame.length
+      ? fame.map((f) => {
+          const crown = f.tier.key !== 'standard' ? '👑 ' : '';
+          return `${f.rank}. ${crown}<b>${esc(f.publicName)}</b> — <code>${f.famePoints.toLocaleString()} pts</code> (LVL ${f.level})`;
+        }).join('\n')
+      : 'No entries yet.';
 
     await api.sendMessage({
       chat_id: chatId,
       parse_mode: 'HTML',
-      text: `🏆 <b>TrustKey Hall of Fame</b>\n\n${lines}`,
+      text: `🏆 <b>TrustKey Imperial Vault</b>\n\n${lines}`,
     });
     return;
   }
@@ -75,17 +82,21 @@ export default async function (cq) {
       chat_id: chatId,
       parse_mode: 'HTML',
       text:
-        `👑 <b>Select Your Luxury Cosmetic:</b>\n` +
-        `• <b>Aurum Gold (50⭐):</b> 24K Brushed Gold Aura\n` +
-        `• <b>Platinum Cipher (150⭐):</b> Holographic Cybernetic Glow\n` +
-        `• <b>Celestial Noir (350⭐):</b> Starlight Void Aura\n` +
-        `• <b>Sovereign Archon (750⭐):</b> Imperial Gold Crown`,
+        `👑 <b>TrustKey Luxury Collectibles &amp; Auras</b>\n` +
+        `• <b>Aurum Sovereign (250⭐):</b> 24K Brushed Gold Aura\n` +
+        `• <b>Platinum Cipher (1,000⭐):</b> Holographic Cybernetic Platinum Glow\n` +
+        `• <b>Celestial Diamond (5,000⭐):</b> Radiant Diamond Constellation\n` +
+        `• <b>Imperial Monarch (25,000⭐):</b> Royal Emerald &amp; Gold Crest\n` +
+        `• <b>Cosmic Mythic Sovereign (100,000⭐):</b> Cosmic Ruby Radiance\n` +
+        `• <b>Hyperion Solar Flare (250,000⭐):</b> Blinding Solar Flare`,
       reply_markup: {
         inline_keyboard: [
-          [{ text: '🟡 Aurum Gold (50⭐)', callback_data: 'buy:aurum' }],
-          [{ text: '🔷 Platinum Cipher (150⭐)', callback_data: 'buy:platinum' }],
-          [{ text: '🟣 Celestial Noir (350⭐)', callback_data: 'buy:celestial' }],
-          [{ text: '👑 Sovereign Archon (750⭐)', callback_data: 'buy:archon' }],
+          [{ text: '🟡 Aurum Sovereign (250⭐)', callback_data: 'buy:aurum' }],
+          [{ text: '🔷 Platinum Cipher (1,000⭐)', callback_data: 'buy:platinum' }],
+          [{ text: '🟣 Celestial Diamond (5,000⭐)', callback_data: 'buy:celestial' }],
+          [{ text: '🟢 Imperial Monarch (25,000⭐)', callback_data: 'buy:monarch' }],
+          [{ text: '🔴 Cosmic Mythic (100,000⭐)', callback_data: 'buy:mythic' }],
+          [{ text: '🟠 Hyperion Solar Flare (250,000⭐)', callback_data: 'buy:hyperion' }],
         ],
       },
     });
@@ -129,7 +140,7 @@ export default async function (cq) {
       await sendStarsInvoice({
         chatId,
         title: `TrustKey: ${tier.name}`,
-        description: `${tier.description} (+${tier.fameBonus} Fame Points)`,
+        description: `${tier.description} (+${tier.fameBonus.toLocaleString()} Fame Points)`,
         payloadObj: JSON.parse(purchase.invoicePayload),
         starsAmount: Number(tier.stars),
       });
@@ -142,18 +153,41 @@ export default async function (cq) {
           text: 'Purchase could not be initialized. Please try again.',
           show_alert: true,
         });
-      } catch (answerError) {
-        console.error('[TrustKey] Callback error response failed:', answerError);
-      }
+      } catch {}
       return;
     }
   }
 
   if (data === 'proof:pack') {
-    await api.answerCallbackQuery({
-      callback_query_id: cq.id,
-      text: 'Authenticated credentials are temporarily unavailable.',
-      show_alert: true,
+    await api.answerCallbackQuery({ callback_query_id: cq.id, text: 'Signing Proof Pack...' });
+    const vector = await recomputeTrustVector(entity.id);
+    const nodes = await db.select().from(creationNodes).where(eq(creationNodes.entityId, entity.id)).all();
+    const portfolio = await getPortfolioForEntity(entity.id);
+    const me = await api.getMe();
+    const verifiedBadges = [
+      ...nodes.filter((n) => n.verified).map((n) => n.title),
+      ...portfolio.filter((p) => p.link.verified).map((p) => (p.target.username ? `@${p.target.username}` : p.target.displayName)),
+    ];
+    const vc = await issueVerifiableCredential({
+      entity,
+      vector,
+      credentialType: 'vector',
+      evidenceItems: nodes.filter((n) => n.verified).map((n) => ({ nodeId: n.id, anchorType: n.anchorType, proofHash: n.proofHash })),
+    });
+    const svg = await renderProofPackSvg({
+      entity,
+      vector,
+      merkleRoot: vc.merkleRoot,
+      botUsername: me?.username || 'VerifyMeTrustOSBot',
+      verifiedBadges,
+      sdJwt: vc.sdJwt,
+    });
+    const bytes = new TextEncoder().encode(svg);
+    await api.sendDocument({
+      chat_id: chatId,
+      document: new InputFile(bytes, `trustkey-proof-pack-${entity.telegramId}.svg`, { type: 'image/svg+xml' }),
+      caption: `🛡️ <b>TrustKey Signed Proof Pack</b>\nW3C VC 2.0 · SD-JWT · Ed25519 + FIPS 204 ML-DSA-65\nKey ID: <code>${esc(vc.keyId)}</code>`,
+      parse_mode: 'HTML',
     });
     return;
   }

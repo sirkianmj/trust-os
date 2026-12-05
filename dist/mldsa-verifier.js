@@ -123,7 +123,6 @@ var oidNist = (suffix) => ({
 });
 
 // node_modules/@noble/curves/utils.js
-/*! noble-curves - MIT License (c) 2022 Paul Miller (paulmillr.com) */
 function aobject2(value, title = "object") {
   if (value === null || typeof value !== "object" || Array.isArray(value))
     throw new TypeError(title === "object" ? "expected valid options object" : `"${title}" expected object, got type=${typeof value}`);
@@ -499,7 +498,6 @@ var FFTCore = (F2, coreOpts) => {
 };
 
 // node_modules/@noble/post-quantum/utils.js
-/*! noble-post-quantum - MIT License (c) 2024 Paul Miller (paulmillr.com) */
 var abytesDoc = abytes;
 var randomBytes2 = randomBytes;
 function aarray2(item, title, inner = () => {
@@ -648,7 +646,6 @@ function getMessagePrehash(hash, msg, ctx = EMPTY) {
 }
 
 // node_modules/@noble/post-quantum/_crystals.js
-/*! noble-post-quantum - MIT License (c) 2024 Paul Miller (paulmillr.com) */
 var genCrystals = (opts) => {
   const { newPoly: newPoly2, N: N2, Q: Q2, F: F2, ROOT_OF_UNITY: ROOT_OF_UNITY2, brvBits, isKyber } = opts;
   const mod = (a, modulo = Q2) => {
@@ -787,7 +784,6 @@ var XOF128 = /* @__PURE__ */ createXofShake(shake128);
 var XOF256 = /* @__PURE__ */ createXofShake(shake256);
 
 // node_modules/@noble/post-quantum/ml-dsa.js
-/*! noble-post-quantum - MIT License (c) 2024 Paul Miller (paulmillr.com) */
 function validateInternalOpts(opts) {
   validateOpts(opts);
   if (opts.externalMu !== void 0)
@@ -1329,3 +1325,13 @@ var ml_dsa65 = /* @__PURE__ */ (() => getDilithium({
 export {
   ml_dsa65
 };
+/*! Bundled license information:
+
+@noble/curves/utils.js:
+  (*! noble-curves - MIT License (c) 2022 Paul Miller (paulmillr.com) *)
+
+@noble/post-quantum/utils.js:
+@noble/post-quantum/_crystals.js:
+@noble/post-quantum/ml-dsa.js:
+  (*! noble-post-quantum - MIT License (c) 2024 Paul Miller (paulmillr.com) *)
+*/

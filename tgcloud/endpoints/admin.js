@@ -2,11 +2,22 @@
 // Creator-Only God Panel with Master ID Registration & Permanent Test User Purge
 
 import { db, EndpointError } from 'sdk';
-import { eq, desc } from 'sdk/db';
+import { eq, desc, inArray, or, lt } from 'sdk/db';
 import {
+  attestations,
+  behavioralProfiles,
   botAdmins,
+  continuityEvents,
+  creationEdges,
+  creationNodes,
+  credentials,
   customShopItems,
+  disputes,
+  economicEvents,
   entities,
+  governanceVotes,
+  linkedAccounts,
+  purchaseIntents,
   trustVectors,
 } from '../schema.js';
 import { ensureEntityAndVector } from '../lib/vector.js';

@@ -457,9 +457,34 @@ export default async function (message) {
   }
 
   if (cmd === '/proofpack') {
-    await api.sendMessage({
+    const freshVec = await recomputeTrustVector(entity.id);
+    const nodes = await db.select().from(creationNodes).where(eq(creationNodes.entityId, entity.id)).all();
+    const portfolio = await getPortfolioForEntity(entity.id);
+    const me = await api.getMe();
+    const verifiedBadges = [
+      ...nodes.filter((n) => n.verified).map((n) => n.title),
+      ...portfolio.filter((p) => p.link.verified).map((p) => (p.target.username ? `@${p.target.username}` : p.target.displayName)),
+    ];
+    const vc = await issueVerifiableCredential({
+      entity,
+      vector: freshVec,
+      credentialType: 'vector',
+      evidenceItems: nodes.filter((n) => n.verified).map((n) => ({ nodeId: n.id, anchorType: n.anchorType, proofHash: n.proofHash })),
+    });
+    const svg = await renderProofPackSvg({
+      entity,
+      vector: freshVec,
+      merkleRoot: vc.merkleRoot,
+      botUsername: me?.username || 'VerifyMeTrustOSBot',
+      verifiedBadges,
+      sdJwt: vc.sdJwt,
+    });
+    const bytes = new TextEncoder().encode(svg);
+    await api.sendDocument({
       chat_id: chat.id,
-      text: 'Authenticated TrustKey credentials are temporarily unavailable while issuer-signature verification is being implemented.',
+      document: new InputFile(bytes, `trustkey-proof-pack-${entity.telegramId}.svg`, { type: 'image/svg+xml' }),
+      caption: `🛡️ <b>TrustKey Signed Proof Pack</b>\nW3C VC 2.0 · SD-JWT · Ed25519 + FIPS 204 ML-DSA-65\nKey ID: <code>${esc(vc.keyId)}</code>`,
+      parse_mode: 'HTML',
     });
     return;
   }

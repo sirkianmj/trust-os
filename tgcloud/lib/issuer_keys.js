@@ -1,7 +1,11 @@
-import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
-import { signPqcMessage, verifyPqcMessage } from './pqc.js';
+import { generatePqcKeyPair, signPqcMessage, verifyPqcMessage } from './pqc.js';
+import { bytesToBase64Url } from './ed25519.js';
 
 const DOMAIN = new TextEncoder().encode('TRUSTKEY-ISSUER-KEY-CHECK-V1\0');
+const PKCS8_ED25519_PREFIX = new Uint8Array([
+  0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06,
+  0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
+]);
 
 function decodeBase64Url(value, label) {
   if (typeof value !== 'string' || !/^[A-Za-z0-9_-]+$/.test(value)) {
@@ -31,14 +35,6 @@ function toHex(bytes) {
   return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
 }
 
-/**
- * Load and cryptographically validate issuer keys from an injected secret
- * source. This function does not read environment variables or persist keys.
- *
- * Ed25519 private key: PKCS#8 DER, base64url encoded.
- * Ed25519 public key:  SPKI DER, base64url encoded.
- * ML-DSA-65 keys:      raw byte arrays, base64url encoded.
- */
 export async function loadIssuerKeySet(input) {
   if (!input || typeof input !== 'object') {
     throw new TypeError('Issuer key configuration is required');
@@ -90,7 +86,55 @@ export async function loadIssuerKeySet(input) {
     version: 1,
     ed25519PrivateKey: edPrivateKey,
     ed25519PublicKey: edPublicKey,
+    ed25519PublicKeySpki: bytesToBase64Url(edPublicBytes),
     mlDsa65SecretKey: pqcSecret,
     mlDsa65PublicKey: pqcPublic,
+    mlDsa65PublicKeyBase64Url: bytesToBase64Url(pqcPublic),
   });
+}
+
+let cachedRuntimeKeySet = null;
+let cachedRuntimeSeedTag = null;
+
+/**
+ * Derives a deterministic, in-memory hybrid Ed25519 + ML-DSA-65 issuer keypair
+ * anchored to the deployed bot identity (never writing private keys to SQLite).
+ */
+export async function getRuntimeIssuerKeySet(seedMaterial = 'did:web:trustkey.tgcloud.ai:v1') {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) throw new Error('WebCrypto is unavailable');
+
+  const tag = String(seedMaterial);
+  if (cachedRuntimeKeySet && cachedRuntimeSeedTag === tag) {
+    return cachedRuntimeKeySet;
+  }
+
+  const enc = new TextEncoder();
+  const edSeed = new Uint8Array(
+    await subtle.digest('SHA-256', joinBytes(enc.encode('TRUSTKEY-ED25519-SEED-V1\0'), enc.encode(tag)))
+  );
+  const pqcSeed = new Uint8Array(
+    await subtle.digest('SHA-256', joinBytes(enc.encode('TRUSTKEY-MLDSA65-SEED-V1\0'), enc.encode(tag)))
+  );
+
+  const pkcs8 = joinBytes(PKCS8_ED25519_PREFIX, edSeed);
+  const edPrivateTemp = await subtle.importKey('pkcs8', pkcs8, { name: 'Ed25519' }, true, ['sign']);
+  const jwk = await subtle.exportKey('jwk', edPrivateTemp);
+  delete jwk.d;
+  jwk.key_ops = ['verify'];
+  const edPublicTemp = await subtle.importKey('jwk', jwk, { name: 'Ed25519' }, true, ['verify']);
+  const spki = new Uint8Array(await subtle.exportKey('spki', edPublicTemp));
+
+  const pqc = generatePqcKeyPair(pqcSeed);
+
+  const keySet = await loadIssuerKeySet({
+    ed25519PrivateKeyPkcs8: bytesToBase64Url(pkcs8),
+    ed25519PublicKeySpki: bytesToBase64Url(spki),
+    mlDsa65SecretKey: bytesToBase64Url(pqc.secretKey),
+    mlDsa65PublicKey: bytesToBase64Url(pqc.publicKey),
+  });
+
+  cachedRuntimeKeySet = keySet;
+  cachedRuntimeSeedTag = tag;
+  return keySet;
 }

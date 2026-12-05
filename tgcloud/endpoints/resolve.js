@@ -1,6 +1,3 @@
-// tgcloud/endpoints/resolve.js
-// Cross-Protocol Trust Resolver: W3C VC 2.0 + SD-JWT + Ed25519 + Forwardable Text Certificate
-
 import { api, db, EndpointError } from 'sdk';
 import { eq, desc } from 'sdk/db';
 import { creationNodes, credentials, entities, trustVectors } from '../schema.js';
@@ -40,7 +37,7 @@ export default async function (input = {}, ctx = {}) {
   });
 
   if (action === 'certificate') {
-const requestedTelegramId =
+    const requestedTelegramId =
       input.telegramId == null ? Number(tgUser.id) : Number(input.telegramId);
 
     if (
@@ -48,12 +45,13 @@ const requestedTelegramId =
       requestedTelegramId <= 0 ||
       requestedTelegramId !== Number(tgUser.id)
     ) {
-      throw new Error('FORBIDDEN: credential issuance is restricted to the authenticated user.');
+      throw new EndpointError('Credential issuance is restricted to the authenticated user.', {
+        code: 'FORBIDDEN',
+      });
     }
 
-    const targetTelegramId = requestedTelegramId;
     const targetEntity =
-      (await db.select().from(entities).where(eq(entities.telegramId, targetTelegramId)).get()) ||
+      (await db.select().from(entities).where(eq(entities.telegramId, requestedTelegramId)).get()) ||
       entity;
     const vector = await recomputeTrustVector(targetEntity.id);
     const routing = computeEconomicRouting({ entity: targetEntity, vector });
@@ -79,11 +77,6 @@ const requestedTelegramId =
   }
 
   if (action === 'present') {
-    throw new EndpointError(
-      'Credential presentation is disabled until issuer signatures are implemented.',
-      { code: 'ISSUER_SIGNING_NOT_IMPLEMENTED' }
-    );
-
     const revealKeys =
       Array.isArray(input.revealKeys) && input.revealKeys.length > 0
         ? input.revealKeys
@@ -137,22 +130,23 @@ const requestedTelegramId =
     };
   }
 
-const requestedTelegramId =
-      input.telegramId == null ? Number(tgUser.id) : Number(input.telegramId);
+  const requestedTelegramId =
+    input.telegramId == null ? Number(tgUser.id) : Number(input.telegramId);
 
-    if (
-      !Number.isSafeInteger(requestedTelegramId) ||
-      requestedTelegramId <= 0 ||
-      requestedTelegramId !== Number(tgUser.id)
-    ) {
-      throw new Error('FORBIDDEN: credential issuance is restricted to the authenticated user.');
-    }
+  if (
+    !Number.isSafeInteger(requestedTelegramId) ||
+    requestedTelegramId <= 0 ||
+    requestedTelegramId !== Number(tgUser.id)
+  ) {
+    throw new EndpointError('Credential issuance is restricted to the authenticated user.', {
+      code: 'FORBIDDEN',
+    });
+  }
 
-    const targetTelegramId = requestedTelegramId;
   const targetEntity = await db
     .select()
     .from(entities)
-    .where(eq(entities.telegramId, targetTelegramId))
+    .where(eq(entities.telegramId, requestedTelegramId))
     .get();
   if (!targetEntity) {
     throw new EndpointError('Entity not found', { code: 'NOT_FOUND' });
@@ -197,6 +191,8 @@ const requestedTelegramId =
     vcPayload: vc.vcPayload,
     sdJwt: vc.sdJwt,
     merkleRoot: vc.merkleRoot,
+    keyId: vc.keyId,
+    algorithm: vc.algorithm,
     disclosableKeys: vc.disclosures.map((d) => d.key),
   };
 }
