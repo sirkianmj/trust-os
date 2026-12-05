@@ -2,7 +2,7 @@
 // Resolves TrustKey profiles inline with Luxury Cosmetic Badges
 
 import { api, db } from 'sdk';
-import { eq } from 'sdk/db';
+import { eq, desc, like, or, sql } from 'sdk/db';
 import { creationNodes, entities, trustVectors } from '../schema.js';
 import { resolveAnyTelegramEntity } from '../lib/resolver.js';
 import { COSMETIC_TIERS } from '../lib/cosmetics.js';
@@ -21,22 +21,45 @@ function pct(v) {
 export default async function (iq) {
   const rawQ = String(iq?.query || '').trim();
   const q = rawQ.replace(/^@/, '').toLowerCase();
-  const allEntities = await db.select().from(entities).all();
-
-  let matches = allEntities;
-  if (q) {
-    matches = allEntities.filter(
-      (e) =>
-        String(e.telegramId) === q ||
-        (e.username && e.username.toLowerCase().includes(q)) ||
-        (e.displayName && e.displayName.toLowerCase().includes(q))
-    );
+  let matches = [];
+  if (!q) {
+    matches = await db
+      .select()
+      .from(entities)
+      .where(eq(entities.isBanned, false))
+      .orderBy(desc(entities.famePoints))
+      .limit(10)
+      .all();
+  } else {
+    const pattern = `%${q}%`;
+    const conditions = [
+      like(sql`lower(${entities.username})`, pattern),
+      like(sql`lower(${entities.displayName})`, pattern),
+    ];
+    if (/^-?\d+$/.test(q)) {
+      conditions.push(eq(entities.telegramId, Number(q)));
+    }
+    matches = await db
+      .select()
+      .from(entities)
+      .where(or(...conditions))
+      .limit(10)
+      .all();
 
     if (matches.length === 0) {
-      const nodes = await db.select().from(creationNodes).all();
-      const matchedNode = nodes.find((n) => n.anchorValue.toLowerCase().includes(q));
+      const matchedNode = await db
+        .select()
+        .from(creationNodes)
+        .where(like(sql`lower(${creationNodes.anchorValue})`, pattern))
+        .limit(1)
+        .get();
       if (matchedNode) {
-        matches = allEntities.filter((e) => e.id === matchedNode.entityId);
+        const ent = await db
+          .select()
+          .from(entities)
+          .where(eq(entities.id, matchedNode.entityId))
+          .get();
+        if (ent) matches = [ent];
       }
     }
 

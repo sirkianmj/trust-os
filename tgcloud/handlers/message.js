@@ -168,6 +168,17 @@ export default async function (message) {
     referralCodeUsed,
   });
 
+  if (newlyCreated && referrerEntity && chat.type === 'private') {
+    const refLabel = referrerEntity.username ? '@' + esc(referrerEntity.username) : esc(referrerEntity.displayName || referrerEntity.telegramId);
+    try {
+      await api.sendMessage({
+        chat_id: chat.id,
+        parse_mode: 'HTML',
+        text: `🤝 <b>Referral Vouch Seeded:</b> You joined via <b>${refLabel}</b>. Mutual cryptographic provenance has been initialized on your Trust State Vector.`,
+      });
+    } catch {}
+  }
+
   // Certificate links resolve to a live informational profile snapshot.
   if (verifyTargetId !== null) {
     const targetTelegramId = Number(verifyTargetId);

@@ -2,7 +2,7 @@
 // Multi-Dimensional Trust State Vector Engine (Avatar Sync + Safe Kinematics)
 
 import { db } from 'sdk';
-import { eq, and, desc } from 'sdk/db';
+import { eq, and, desc, lte, sql } from 'sdk/db';
 import {
   attestations,
   behavioralProfiles,
@@ -61,13 +61,17 @@ export async function ensureEntityAndVector({
     .get();
 
   if (!entity && !isProvisional && username) {
-    const all = await db.select().from(entities).all();
-    const provisionalMatch = all.find(
-      (e) =>
-        isProvisionalEntity(e) &&
-        e.username &&
-        e.username.toLowerCase() === username.toLowerCase()
-    );
+    const targetLower = username.toLowerCase();
+    const provisionalMatch = await db
+      .select()
+      .from(entities)
+      .where(
+        and(
+          lte(entities.telegramId, PROVISIONAL_ID_CEILING),
+          sql`lower(${entities.username}) = ${targetLower}`
+        )
+      )
+      .get();
     if (provisionalMatch) {
       const ageInfo = estimateAccountAge(cleanId);
       const [claimed] = await db

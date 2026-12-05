@@ -2,7 +2,7 @@
 // Stake-Weighted Sovereign Attestations + Telegram Stars (XTR) Invoice Links
 
 import { api, db, EndpointError } from 'sdk';
-import { eq } from 'sdk/db';
+import { eq, sql } from 'sdk/db';
 import { entities } from '../schema.js';
 import { ensureEntityAndVector } from '../lib/vector.js';
 import { issueSovereignAttestation } from '../lib/attestation.js';
@@ -35,8 +35,11 @@ export default async function (input = {}, ctx = {}) {
       .get();
   } else {
     const clean = targetQuery.replace(/^@/, '').toLowerCase();
-    const all = await db.select().from(entities).all();
-    targetEntity = all.find((e) => (e.username || '').toLowerCase() === clean) || null;
+    targetEntity = await db
+      .select()
+      .from(entities)
+      .where(sql`lower(${entities.username}) = ${clean}`)
+      .get();
   }
 
   if (!targetEntity) {

@@ -88,6 +88,20 @@ async function issueAndVerifyCredential() {
     }
 
     const publishedKey = keys[0];
+    try {
+      const didRes = await fetch('/.well-known/did.json', { cache: 'no-store' });
+      if (didRes.ok) {
+        const didDoc = await didRes.json();
+        const vm = Array.isArray(didDoc?.verificationMethod)
+          ? didDoc.verificationMethod.find((m) => m.id === `did:web:trustkey.tgcloud.ai#${publishedKey.keyId}`)
+          : null;
+        if (vm && vm.mlDsa65PublicKeyBase64Url !== publishedKey.publicKey) {
+          throw new Error('Issuer key does not match /.well-known/did.json DID Document.');
+        }
+      }
+    } catch (didErr) {
+      if (didErr.message.includes('DID Document')) throw didErr;
+    }
 
     if (
       publishedKey.algorithm !== 'ML-DSA-65' ||
@@ -567,6 +581,19 @@ function renderVouchTab() {
   const p = state.profile;
   const targetDefault = p.isSelf ? '' : (p.entity.username ? '@' + p.entity.username : String(p.entity.telegramId));
 
+  const incomingAtts = (p.attestations || []).filter((a) => a.status === 'active');
+  const attListHtml = incomingAtts.length
+    ? incomingAtts.map((a) => `
+        <div class="list-item" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <div>
+            <div style="font-weight:600;">${a.polarity === 'negative' ? '⚠️ Dissent' : '✅ Vouch'} · ${esc(a.contextType)}</div>
+            <div class="hint">${esc(a.contextRef)} (Weight: ${a.weight})</div>
+          </div>
+          <button class="btn btn-secondary contest-att-btn" data-att-id="${a.id}" type="button">Contest</button>
+        </div>
+      `).join('')
+    : '<div class="hint">No active attestations on this profile yet.</div>';
+
   return `
     <div class="surface">
       <div class="section-head"><span class="section-title">Vouch or Report</span></div>
@@ -579,6 +606,19 @@ function renderVouchTab() {
         <input id="attestContext" type="text" placeholder="Reason (e.g. Delivered code on time)" />
         <button id="submitAttestBtn" class="btn btn-primary">Submit</button>
       </div>
+    </div>
+
+    <div class="surface">
+      <div class="section-head"><span class="section-title">Profile Attestations (${incomingAtts.length})</span></div>
+      ${attListHtml}
+    </div>
+
+    <div class="surface">
+      <div class="section-head">
+        <span class="section-title">Trust Commons · Quadratic Jury</span>
+        <button class="btn btn-secondary" id="refreshCommonsBtn" type="button">Load Jury</button>
+      </div>
+      <div id="commonsDisputesList" class="hint">Tap Load Jury to inspect contested attestations and cast diversity-weighted votes.</div>
     </div>
   `;
 }
@@ -1056,6 +1096,82 @@ function bindTabEvents() {
         showToast(e.message);
       } finally {
         linkBtn.disabled = false;
+      }
+    };
+  }
+
+  document.querySelectorAll('.contest-att-btn').forEach((btn) => {
+    btn.onclick = async () => {
+      haptic('medium');
+      btn.disabled = true;
+      try {
+        await callEndpoint('commons', {
+          action: 'open_dispute',
+          attestationId: Number(btn.dataset.attId),
+          reason: 'Contested via TrustKey Mini App',
+        });
+        showToast('Attestation escalated to Quadratic Jury!');
+        loadProfile(state.targetQuery);
+      } catch (e) {
+        showToast(e.message);
+      } finally {
+        btn.disabled = false;
+      }
+    };
+  });
+
+  const refreshCommonsBtn = document.getElementById('refreshCommonsBtn');
+  if (refreshCommonsBtn) {
+    refreshCommonsBtn.onclick = async () => {
+      haptic('light');
+      const container = document.getElementById('commonsDisputesList');
+      if (!container) return;
+      container.innerHTML = '<div class="skeleton"></div>';
+      try {
+        const res = await callEndpoint('commons', { action: 'list' });
+        const list = res.disputes || [];
+        if (!list.length) {
+          container.innerHTML = '<div class="hint">No open disputes in Trust Commons.</div>';
+          return;
+        }
+        container.innerHTML = list.map((d) => `
+          <div class="list-item" style="margin-bottom:8px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <b>Dispute #${d.id} · ${esc(d.targetLabel)}</b>
+              <span class="tag">${esc(d.status.toUpperCase())}</span>
+            </div>
+            <div class="hint" style="margin:4px 0;">${esc(d.reason)} · XAI Manufacture Risk: ${Math.round((d.xaiManufactureRisk || 0) * 100)}%</div>
+            <div class="hint" style="margin-bottom:6px;">Uphold: ${d.upholdWeight} · Slash: ${d.slashWeight}</div>
+            ${d.status === 'open' ? `
+              <div class="grid-2">
+                <button class="btn btn-secondary jury-vote-btn" data-id="${d.id}" data-decision="uphold" type="button">Vote Uphold</button>
+                <button class="btn btn-danger jury-vote-btn" data-id="${d.id}" data-decision="slash" type="button">Vote Slash</button>
+              </div>
+            ` : ''}
+          </div>
+        `).join('');
+
+        container.querySelectorAll('.jury-vote-btn').forEach((vBtn) => {
+          vBtn.onclick = async () => {
+            haptic('medium');
+            vBtn.disabled = true;
+            try {
+              const vRes = await callEndpoint('commons', {
+                action: 'vote',
+                disputeId: Number(vBtn.dataset.id),
+                decision: vBtn.dataset.decision,
+              });
+              showToast(`Quadratic vote recorded (weight: ${vRes.quadraticWeight})`);
+              refreshCommonsBtn.click();
+            } catch (e) {
+              showToast(e.message);
+            } finally {
+              vBtn.disabled = false;
+            }
+          };
+        });
+      } catch (e) {
+        container.innerHTML = `<div class="hint">${esc(e.message)}</div>`;
       }
     };
   }

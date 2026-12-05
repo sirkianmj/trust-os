@@ -2,7 +2,7 @@
 // Universal Telegram Entity Resolver (Bot API getChat + t.me/<user> + t.me/s/<user> + Privacy-Shielded fallback)
 
 import { api, db, fetch } from 'sdk';
-import { eq } from 'sdk/db';
+import { eq, like, or, sql } from 'sdk/db';
 import { creationNodes, entities } from '../schema.js';
 import { sha256Hex } from './ed25519.js';
 import { ensureEntityAndVector, recomputeTrustVector } from './vector.js';
@@ -156,26 +156,43 @@ export async function resolveAnyTelegramEntity(rawQuery) {
     if (local) return { entity: local, source: 'cache' };
   }
 
-  const allLocal = await db.select().from(entities).all();
   if (norm.kind === 'username') {
     const targetLower = norm.clean.toLowerCase();
-    const local = allLocal.find((e) => (e.username || '').toLowerCase() === targetLower);
+    const local = await db
+      .select()
+      .from(entities)
+      .where(sql`lower(${entities.username}) = ${targetLower}`)
+      .get();
     if (local) return { entity: local, source: 'cache' };
   }
 
   if (norm.kind === 'search') {
-    const qLower = norm.clean.toLowerCase();
-    const byName = allLocal.find(
-      (e) =>
-        (e.username && e.username.toLowerCase().includes(qLower)) ||
-        (e.displayName && e.displayName.toLowerCase().includes(qLower))
-    );
+    const pattern = `%${norm.clean.toLowerCase()}%`;
+    const byName = await db
+      .select()
+      .from(entities)
+      .where(
+        or(
+          like(sql`lower(${entities.username})`, pattern),
+          like(sql`lower(${entities.displayName})`, pattern)
+        )
+      )
+      .limit(1)
+      .get();
     if (byName) return { entity: byName, source: 'cache' };
 
-    const nodes = await db.select().from(creationNodes).all();
-    const nodeMatch = nodes.find((n) => n.anchorValue.toLowerCase().includes(qLower));
+    const nodeMatch = await db
+      .select()
+      .from(creationNodes)
+      .where(like(sql`lower(${creationNodes.anchorValue})`, pattern))
+      .limit(1)
+      .get();
     if (nodeMatch) {
-      const ent = allLocal.find((e) => e.id === nodeMatch.entityId);
+      const ent = await db
+        .select()
+        .from(entities)
+        .where(eq(entities.id, nodeMatch.entityId))
+        .get();
       if (ent) return { entity: ent, source: 'creation_anchor' };
     }
     return null;
