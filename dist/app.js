@@ -890,6 +890,37 @@ function openStoreSheet() {
   return '';
 }
 
+async function verifyCompactQrTokenInBrowser(qToken) {
+  const didRes = await fetch('/did.json', { cache: 'no-store' });
+  if (!didRes.ok) throw new Error('Could not fetch /did.json public trust anchor');
+  const didDoc = await didRes.json();
+
+  const [payloadB64, sigB64] = String(qToken || '').split('.');
+  if (!payloadB64 || !sigB64) throw new Error('Malformed QR cryptographic token');
+
+  const claims = JSON.parse(new TextDecoder().decode(credentialBase64UrlToBytes(payloadB64)));
+  const vm = (didDoc.verificationMethod || []).find((m) => m.id.endsWith('#' + claims.k));
+  if (!vm) throw new Error('Issuer key ' + claims.k + ' not found in /did.json');
+
+  const spkiBytes = credentialBase64UrlToBytes(vm.ed25519PublicKeySpki);
+  const edPubKey = await crypto.subtle.importKey('spki', spkiBytes, { name: 'Ed25519' }, false, ['verify']);
+  const domain = new TextEncoder().encode('TRUSTKEY-QR-PASSPORT-V2\0');
+  const payloadBytes = new TextEncoder().encode(payloadB64);
+  const msg = new Uint8Array(domain.length + payloadBytes.length);
+  msg.set(domain, 0);
+  msg.set(payloadBytes, domain.length);
+
+  const valid = await crypto.subtle.verify(
+    'Ed25519',
+    edPubKey,
+    credentialBase64UrlToBytes(sigB64),
+    msg
+  );
+  if (!valid) throw new Error('Ed25519 cryptographic signature verification FAILED');
+
+  return { claims, keyId: claims.k };
+}
+
 async function verifyBundleInBrowser(sdJwt) {
   const didRes = await fetch('/did.json', { cache: 'no-store' });
   if (!didRes.ok) throw new Error('Could not fetch /did.json public trust anchor');
@@ -954,7 +985,65 @@ async function verifyBundleInBrowser(sdJwt) {
   return { header, payload, disclosed };
 }
 
-async function renderPublicPassportView({ passportHashParam = '', verifyIdParam = '' } = {}) {
+async function renderPublicPassportView({ qrTokenParam = '', passportHashParam = '', verifyIdParam = '' } = {}) {
+  if (qrTokenParam) {
+    document.getElementById('tabsNav')?.classList.add('hidden');
+    document.getElementById('tabContent').innerHTML = '<div class="skeleton"></div>';
+    try {
+      const { claims, keyId } = await verifyCompactQrTokenInBrowser(qrTokenParam);
+      const displayTitle = claims.n || (claims.u ? '@' + claims.u : 'Holder ' + claims.id);
+      const handleText = claims.u ? '@' + claims.u : 'ID ' + claims.id;
+      const issuedDate = claims.ts ? new Date(claims.ts * 1000).toUTCString() : 'Verified';
+      const seals = Array.isArray(claims.b) && claims.b.length
+        ? claims.b.map((item) => `
+            <div class="list-item" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+              <div>
+                <b>${esc(item)}</b>
+                <div class="hint">Cryptographically Bound to Master Merkle Root</div>
+              </div>
+              <span class="tag tag-solid" style="background:#064e3b;color:#34d399;border-color:#059669;">VERIFIED</span>
+            </div>
+          `).join('')
+        : '<div class="hint">Primary Ed25519 Identity Anchor Verified</div>';
+
+      document.getElementById('entityHeader').innerHTML = `
+        <div class="entity-left">
+          ${renderAvatar({ username: claims.u, displayName: claims.n, cosmeticTier: claims.c || 'standard' }, 50)}
+          <div>
+            <div class="entity-name">${esc(displayTitle)}</div>
+            <div class="subtext">${esc(handleText)} · <span style="color:#10b981;font-weight:700;">● CRYPTOGRAPHICALLY VERIFIED</span></div>
+          </div>
+        </div>
+      `;
+
+      document.getElementById('tabContent').innerHTML = `
+        <div class="surface" style="border-color:rgba(16,185,129,0.35);">
+          <div class="section-head">
+            <span class="section-title">Sovereign Passport Verification</span>
+            <span class="tag tag-solid" style="background:#064e3b;color:#34d399;">SIGNATURE VALID ✓</span>
+          </div>
+          <div class="subtext" style="margin-bottom:10px;">
+            Verified directly in your browser against <code>https://app9013598020.tgcloud.ai/did.json</code> with zero third-party intermediary.
+          </div>
+          <div class="kv"><span>Subject DID</span><code>did:telegram:user:${esc(claims.id)}</code></div>
+          <div class="kv"><span>Authority Title</span><b>${esc(claims.t || (claims.c || 'Standard').toUpperCase())}</b></div>
+          <div class="kv"><span>Continuity State</span><b>${esc(String(claims.st || 'continuous').toUpperCase())}</b></div>
+          <div class="kv"><span>Issuer Key ID</span><code>${esc(keyId)}</code></div>
+          <div class="kv"><span>Identity Merkle Root</span><code>${esc(claims.m)}…</code></div>
+          <div class="kv"><span>PQC Lattice Seal</span><code>${esc(claims.pq)}…</code></div>
+          <div class="kv"><span>Issued Timestamp</span><b>${esc(issuedDate)}</b></div>
+        </div>
+
+        <div class="surface">
+          <div class="section-head"><span class="section-title">Verified External Anchors &amp; Assets</span></div>
+          ${seals}
+        </div>
+      `;
+    } catch (err) {
+      document.getElementById('tabContent').innerHTML = `<div class="surface" style="color:#ef4444;">Passport Signature Invalid: ${esc(err.message)}</div>`;
+    }
+    return;
+  }
   document.getElementById('tabsNav')?.classList.add('hidden');
   document.getElementById('tabContent').innerHTML = '<div class="skeleton"></div>';
 
@@ -1101,11 +1190,12 @@ async function renderPublicPassportView({ passportHashParam = '', verifyIdParam 
 
 const urlParams = new URLSearchParams(window.location.search);
 const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+const qrTokenParam = hashParams.get('q') || '';
 const passportHashParam = hashParams.get('passport') || '';
 const publicVerifyParam = urlParams.get('v') || urlParams.get('verify') || '';
 
-if (passportHashParam || (publicVerifyParam && (!tg?.initData || tg.initData.trim().length === 0))) {
-  renderPublicPassportView({ passportHashParam, verifyIdParam: publicVerifyParam });
+if (qrTokenParam || passportHashParam || (publicVerifyParam && (!tg?.initData || tg.initData.trim().length === 0))) {
+  renderPublicPassportView({ qrTokenParam, passportHashParam, verifyIdParam: publicVerifyParam });
 } else {
   loadProfile();
 }

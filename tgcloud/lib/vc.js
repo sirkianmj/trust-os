@@ -12,17 +12,17 @@ import { COSMETIC_TIERS, calculateUserLevel } from './cosmetics.js';
 import { generateQrSvgPath } from './qr.js';
 import {
   generatePqcCommitment,
-  renderQuantumSpotHologram,
   signHybridMessage,
   verifyHybridMessage,
 } from './pqc.js';
 import { getRuntimeIssuerKeySet } from './issuer_keys.js';
-import { computeEconomicRouting } from './stars.js';
 
 const VC_CONTEXT = [
   'https://www.w3.org/ns/credentials/v2',
   'https://trustkey.tgcloud.ai/contexts/v1',
 ];
+
+const PUBLIC_WEB_ORIGIN = 'https://app9013598020.tgcloud.ai';
 
 function xmlEsc(s) {
   return String(s ?? '')
@@ -35,6 +35,28 @@ function xmlEsc(s) {
 
 function xmlEscUpper(s) {
   return xmlEsc(String(s ?? '').toUpperCase());
+}
+
+function computeIcaoCheckDigit(input) {
+  const weights = [7, 3, 1];
+  const clean = String(input || '').toUpperCase().replace(/[^A-Z0-9<]/g, '<');
+  let sum = 0;
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
+    let val = 0;
+    if (ch >= '0' && ch <= '9') val = ch.charCodeAt(0) - 48;
+    else if (ch >= 'A' && ch <= 'Z') val = ch.charCodeAt(0) - 55;
+    sum += val * weights[i % 3];
+  }
+  return String(sum % 10);
+}
+
+function formatMrzField(str, len) {
+  return String(str || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '<')
+    .padEnd(len, '<')
+    .slice(0, len);
 }
 
 export async function createSdClaims(claimsObj) {
@@ -56,7 +78,7 @@ export async function createSdClaims(claimsObj) {
 export async function issueVerifiableCredential({
   entity,
   vector,
-  credentialType = 'vector',
+  credentialType = 'passport',
   evidenceItems = [],
   issuerKeySet = null,
   lifetimeSeconds = 90 * 24 * 60 * 60,
@@ -97,7 +119,7 @@ export async function issueVerifiableCredential({
 
   const vcPayload = {
     '@context': VC_CONTEXT,
-    type: ['VerifiableCredential', 'TrustKeyTrustProfile'],
+    type: ['VerifiableCredential', 'TrustKeySovereignPassport'],
     issuer: {
       id: 'did:web:trustkey.tgcloud.ai',
       keyId: keySet.keyId,
@@ -108,6 +130,8 @@ export async function issueVerifiableCredential({
       id: `did:${entity.entityType === 'user' ? 'telegram:user' : `telegram:${entity.entityType}`}:${entity.telegramId}`,
       username: entity.username || null,
       displayName: entity.displayName || null,
+      customTitle: entity.customTitle || null,
+      cosmeticTier: entity.cosmeticTier || 'standard',
       continuityState: entity.continuityState || 'continuous',
       _sd_alg: 'sha-256',
       _sd: sdDigests,
@@ -181,10 +205,29 @@ export function buildSelectivePresentation(sdJwt, revealKeys = []) {
   return `${issuerJwt}~${kept.join('~')}~`;
 }
 
-export async function verifySdJwtPresentation(presentation, issuerKeySet = null) {
+export async function verifySdJwtPresentation(
+  presentation,
+  issuerKeySet = null,
+  registryRecord = null
+) {
   try {
     if (typeof presentation !== 'string' || !presentation.includes('.')) {
       return { valid: false, error: 'MALFORMED_SD_JWT' };
+    }
+
+    if (registryRecord) {
+      if (registryRecord.status === 'revoked' || registryRecord.revokedAt) {
+        return { valid: false, error: 'ISSUER_KEY_REVOKED' };
+      }
+      if (registryRecord.expiresAt) {
+        const expMs =
+          registryRecord.expiresAt instanceof Date
+            ? registryRecord.expiresAt.getTime()
+            : Number(registryRecord.expiresAt) * 1000;
+        if (Number.isFinite(expMs) && expMs <= Date.now()) {
+          return { valid: false, error: 'ISSUER_KEY_EXPIRED' };
+        }
+      }
     }
 
     const parts = presentation.split('~');
@@ -224,6 +267,9 @@ export async function verifySdJwtPresentation(presentation, issuerKeySet = null)
     }
 
     const nowMs = Date.now();
+    if (payload.validFrom && Date.parse(payload.validFrom) > nowMs + 30000) {
+      return { valid: false, error: 'CREDENTIAL_NOT_YET_VALID' };
+    }
     if (payload.validUntil && Date.parse(payload.validUntil) <= nowMs) {
       return { valid: false, error: 'CREDENTIAL_EXPIRED' };
     }
@@ -261,98 +307,99 @@ export async function verifySdJwtPresentation(presentation, issuerKeySet = null)
   }
 }
 
-function formatCleanBadgeLabel(raw) {
+async function createCompactQrVerificationUrl(entity, merkleRoot, pqcRoot, verifiedBadges, keySet) {
+  const compactClaims = {
+    v: 2,
+    k: keySet.keyId,
+    id: Number(entity.telegramId),
+    u: entity.username || '',
+    n: entity.displayName || '',
+    t: entity.customTitle || '',
+    c: entity.cosmeticTier || 'standard',
+    st: entity.continuityState || 'continuous',
+    f: Number(entity.famePoints || 0),
+    m: String(merkleRoot || '').slice(0, 32),
+    pq: String(pqcRoot || '').slice(0, 32),
+    b: verifiedBadges.slice(0, 5),
+    ts: Math.floor(Date.now() / 1000),
+  };
+
+  const payloadB64 = stringToBase64Url(canonicalJson(compactClaims));
+  const domain = new TextEncoder().encode('TRUSTKEY-QR-PASSPORT-V2\0');
+  const payloadBytes = new TextEncoder().encode(payloadB64);
+  const msg = new Uint8Array(domain.length + payloadBytes.length);
+  msg.set(domain, 0);
+  msg.set(payloadBytes, domain.length);
+
+  const sigBuf = await crypto.subtle.sign('Ed25519', keySet.ed25519PrivateKey, msg);
+  const sigB64 = bytesToBase64Url(new Uint8Array(sigBuf));
+
+  return `${PUBLIC_WEB_ORIGIN}/#q=${payloadB64}.${sigB64}`;
+}
+
+function formatExecutiveAnchorPill(raw) {
   const s = String(raw || '').trim();
-  if (!s) return '';
-  if (s.startsWith('GitHub:')) {
-    return s.replace(/^GitHub:\s*/i, 'GH · ');
+  if (!s) return null;
+  if (/^GitHub:/i.test(s)) {
+    const slug = s.replace(/^GitHub:\s*@?/i, '').toUpperCase();
+    return { kind: 'GITHUB', label: slug.length > 20 ? slug.slice(0, 19) + '…' : slug };
   }
-  if (s.startsWith('ORCID:')) {
-    return 'ORCID · VERIFIED';
+  if (/^ORCID:/i.test(s)) {
+    return { kind: 'ORCID', label: 'VERIFIED RESEARCHER' };
   }
-  if (s.startsWith('Domain:')) {
-    return s.replace(/^Domain:\s*/i, 'DNS · ');
+  if (/^Domain:/i.test(s)) {
+    const dom = s.replace(/^Domain:\s*/i, '').toUpperCase();
+    return { kind: 'DNSSEC', label: dom.length > 20 ? dom.slice(0, 19) + '…' : dom };
   }
-  if (s.startsWith('Wikidata:')) {
+  if (/^Wikidata:/i.test(s)) {
     const m = s.match(/\((Q\d+)\)/);
-    return m ? `WIKIDATA · ${m[1]}` : 'WIKIDATA · VERIFIED';
+    return { kind: 'WIKIDATA', label: m ? m[1] : 'KNOWLEDGE GRAPH' };
   }
-  if (s.startsWith('Zenodo:')) {
-    return 'ZENODO · ARCHIVED';
+  if (/^Zenodo:/i.test(s)) {
+    return { kind: 'ZENODO', label: 'CERN ARCHIVE' };
   }
   if (s.startsWith('@')) {
-    return s.toUpperCase();
+    return { kind: 'TELEGRAM', label: s.toUpperCase() };
   }
   const upper = s.toUpperCase();
-  if (upper.length <= 22) return upper;
-  return upper.slice(0, 21).trim() + '…';
-}
-
-function renderCardRadarGeometry(vector, accentColor, borderColor) {
-  const axes = [
-    { key: 'identity', label: 'ID' },
-    { key: 'creation', label: 'WORK' },
-    { key: 'behavioral', label: 'BEH' },
-    { key: 'provenance', label: 'HIST' },
-    { key: 'vouch', label: 'VOUCH' },
-    { key: 'economic', label: 'ECON' },
-    { key: 'sybil', label: 'SAFE' },
-  ];
-  const cx = 838;
-  const cy = 358;
-  const r = 56;
-  const n = axes.length;
-
-  const rings = [0.35, 0.7, 1].map((scale) => {
-    const pts = axes.map((_, i) => {
-      const a = -Math.PI / 2 + (2 * Math.PI * i) / n;
-      return `${(cx + r * scale * Math.cos(a)).toFixed(1)},${(cy + r * scale * Math.sin(a)).toFixed(1)}`;
-    }).join(' ');
-    return `<polygon points="${pts}" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="0.8"/>`;
-  }).join('');
-
-  const spokes = axes.map((ax, i) => {
-    const a = -Math.PI / 2 + (2 * Math.PI * i) / n;
-    const x2 = cx + r * Math.cos(a);
-    const y2 = cy + r * Math.sin(a);
-    const lx = cx + (r + 17) * Math.cos(a);
-    const ly = cy + (r + 17) * Math.sin(a);
-    return `
-      <line x1="${cx}" y1="${cy}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="rgba(255,255,255,0.07)" stroke-width="0.8"/>
-      <text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" fill="#8e8e93" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8" font-weight="600" letter-spacing="0.5" text-anchor="middle" dominant-baseline="middle">${ax.label}</text>
-    `;
-  }).join('');
-
-  const coords = axes.map((ax, i) => {
-    const v = Math.max(0.08, Number(vector?.[ax.key]?.value || 0));
-    const a = -Math.PI / 2 + (2 * Math.PI * i) / n;
-    return [cx + r * v * Math.cos(a), cy + r * v * Math.sin(a)];
-  });
-
-  const polyPts = coords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
-  const dots = coords.map(([x, y]) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.6" fill="${accentColor}"/>`).join('');
-
-  return `
-    <g>
-      <rect x="728" y="236" width="220" height="212" rx="18" fill="rgba(255,255,255,0.02)" stroke="${borderColor}" stroke-width="1"/>
-      <text x="838" y="260" fill="#8e8e93" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" font-weight="600" letter-spacing="1.8" text-anchor="middle">TRUST TOPOLOGY</text>
-      ${rings}
-      ${spokes}
-      <polygon points="${polyPts}" fill="${accentColor}" fill-opacity="0.18" stroke="${accentColor}" stroke-width="1.8"/>
-      ${dots}
-    </g>
-  `;
-}
-
-function generateCryptographicProofStrip(entity, merkleRoot, pqcShortRoot, keyId) {
-  const subjectDid = `DID:TELEGRAM:${String(entity.entityType || 'USER').toUpperCase()}:${entity.telegramId}`;
-  const rootHex = String(merkleRoot || '0'.repeat(32)).slice(0, 24).toUpperCase();
-  const pqHex = String(pqcShortRoot || '0'.repeat(16)).slice(0, 16).toUpperCase();
-  const kid = String(keyId || 'TK1-UNBOUND').toUpperCase();
   return {
-    line1: `${subjectDid}   ·   KEY ${kid}`,
-    line2: `MERKLE ${rootHex}   ·   FIPS-204 ML-DSA-65 ${pqHex}`,
+    kind: 'PROOF',
+    label: upper.length > 20 ? upper.slice(0, 19).trim() + '…' : upper,
   };
+}
+
+function renderIntaglioGuilloche(accentColor) {
+  let paths = '';
+  for (let i = 0; i < 7; i++) {
+    const baseY = 472 + i * 7;
+    let d = `M 48,${baseY} `;
+    for (let x = 48; x <= 952; x += 12) {
+      const phase = (x / 904) * Math.PI * 10 + i * 0.55;
+      const y = baseY + Math.sin(phase) * 6.5;
+      d += `L ${x},${y.toFixed(1)} `;
+    }
+    paths += `<path d="${d}" fill="none" stroke="${accentColor}" stroke-width="0.55" opacity="0.14"/>`;
+  }
+  return paths;
+}
+
+function buildIcaoMrzLines(entity, merkleRoot, pqcShortRoot, keyId) {
+  const holderField = formatMrzField(
+    entity.username || entity.displayName || `ID${entity.telegramId}`,
+    25
+  );
+  const line1 = `P<TKP${holderField}<<<<<<<<<<<<<<`.slice(0, 44);
+
+  const docNum = formatMrzField(`TK${entity.telegramId}`, 11);
+  const docCheck = computeIcaoCheckDigit(docNum);
+  const merkleShort = formatMrzField(String(merkleRoot || '0').slice(0, 12), 12);
+  const merkleCheck = computeIcaoCheckDigit(merkleShort);
+  const pqcShort = formatMrzField(String(pqcShortRoot || '0').slice(0, 10), 10);
+  const keyShort = formatMrzField(String(keyId || 'TK1').replace(/^TK1-/, '').slice(0, 6), 6);
+  const compositeCheck = computeIcaoCheckDigit(`${docNum}${docCheck}${merkleShort}${merkleCheck}${pqcShort}${keyShort}`);
+
+  const line2 = `${docNum}${docCheck}TKP${merkleShort}${merkleCheck}${pqcShort}${keyShort}${compositeCheck}`.slice(0, 44);
+  return { line1, line2 };
 }
 
 export async function renderProofPackSvg({
@@ -365,27 +412,36 @@ export async function renderProofPackSvg({
   embeddedAvatarDataUri = null,
 }) {
   const tier = COSMETIC_TIERS[entity.cosmeticTier] || COSMETIC_TIERS.standard;
-  const isDefaultTier = tier.key === 'standard';
-  const bgStart = isDefaultTier ? '#16161a' : tier.bg;
-  const accent = isDefaultTier ? '#f4f4f5' : tier.accent;
-  const border = isDefaultTier ? 'rgba(255,255,255,0.14)' : tier.border;
+  const isDefault = tier.key === 'standard';
 
-  const label = entity.username ? `@${entity.username}` : (entity.displayName || `ID ${entity.telegramId}`);
-  const continuityRaw = String(entity.continuityState || 'CONTINUOUS').toUpperCase();
+  const palette = {
+    standard: { bg1: '#18181c', bg2: '#0b0b0e', accent: '#f4f4f5', secondary: '#a1a1aa', rim: 'rgba(255,255,255,0.20)' },
+    obsidian: { bg1: '#141418', bg2: '#070709', accent: '#e4e4e7', secondary: '#71717a', rim: 'rgba(228,228,231,0.32)' },
+    gold:     { bg1: '#231b0e', bg2: '#0d0a05', accent: '#fbbf24', secondary: '#d97706', rim: 'rgba(251,191,36,0.48)' },
+    aether:   { bg1: '#0e1d26', bg2: '#060c10', accent: '#38bdf8', secondary: '#0284c7', rim: 'rgba(56,189,248,0.45)' },
+    crimson:  { bg1: '#240d12', bg2: '#0d0507', accent: '#fb7185', secondary: '#e11d48', rim: 'rgba(251,113,133,0.45)' },
+    monarch:  { bg1: '#0c2119', bg2: '#050e0a', accent: '#34d399', secondary: '#059669', rim: 'rgba(52,211,153,0.45)' },
+    mythic:   { bg1: '#211026', bg2: '#0b050e', accent: '#e879f9', secondary: '#c026d3', rim: 'rgba(232,121,249,0.48)' },
+    hyperion: { bg1: '#261409', bg2: '#0e0703', accent: '#fb923c', secondary: '#ea580c', rim: 'rgba(251,146,60,0.52)' },
+    singularity: { bg1: '#1f1629', bg2: '#07050a', accent: '#fde047', secondary: '#f59e0b', rim: 'rgba(253,224,71,0.62)' },
+  };
+  const pal = palette[tier.key] || {
+    bg1: isDefault ? '#18181c' : tier.bg,
+    bg2: '#09090c',
+    accent: isDefault ? '#f4f4f5' : tier.accent,
+    secondary: '#a1a1aa',
+    rim: isDefault ? 'rgba(255,255,255,0.20)' : tier.border,
+  };
 
-  const idVal = ((vector?.identity?.value ?? 0) * 100).toFixed(0);
-  const creation = ((vector?.creationScore ?? 0) * 100).toFixed(0);
-  const behVal = ((vector?.behavioral?.value ?? 0) * 100).toFixed(0);
-  const vouchVal = ((vector?.vouch?.value ?? 0) * 100).toFixed(0);
-  const sybilVal = ((vector?.sybil?.value ?? 0) * 100).toFixed(0);
+  const primaryName = entity.displayName && entity.displayName.trim().length > 0
+    ? entity.displayName.trim()
+    : (entity.username ? `@${entity.username}` : `Holder ${entity.telegramId}`);
+  const secondaryHandle = entity.username ? `@${entity.username}` : `ID ${entity.telegramId}`;
+  const roleSubtitle = entity.customTitle
+    ? entity.customTitle.toUpperCase()
+    : `${tier.title.toUpperCase()} SOVEREIGN HOLDER`;
 
-  const safeLabel = xmlEsc(label);
-  const fame = (entity.famePoints || 0).toLocaleString();
   const level = calculateUserLevel(entity.famePoints);
-  const routing = computeEconomicRouting({ entity, vector });
-  const feePct = (routing.commissionPermille / 10).toFixed(1).replace(/\.0$/, '');
-  const routingDisplay = `${feePct}% FEE · ${String(routing.routingTier || 'escrow').toUpperCase()}`;
-
   const keySet = await getRuntimeIssuerKeySet();
   const pqc = await generatePqcCommitment({
     entity,
@@ -394,46 +450,51 @@ export async function renderProofPackSvg({
     pqcPublicKey: keySet.mlDsa65PublicKey,
   });
 
-  const verifyUrl = `https://t.me/${botUsername}?start=verify_${entity.telegramId}`;
-  const qr = generateQrSvgPath(verifyUrl, 110);
-  const mrz = generateCryptographicProofStrip(entity, merkleRoot, pqc.pqcShortRoot, keySet.keyId);
+  const qrVerifyUrl = await createCompactQrVerificationUrl(
+    entity,
+    merkleRoot,
+    pqc.pqcRoot,
+    verifiedBadges,
+    keySet
+  );
+  const qr = generateQrSvgPath(qrVerifyUrl, 138);
+  const mrz = buildIcaoMrzLines(entity, merkleRoot, pqc.pqcShortRoot, keySet.keyId);
 
-  const defaultBadges = ['ED25519 + ML-DSA-65', 'W3C VC 2.0 · SD-JWT'];
-  const rawBadges = verifiedBadges.length > 0 ? verifiedBadges : defaultBadges;
-  const cleanBadges = rawBadges.map(formatCleanBadgeLabel).filter(Boolean).slice(0, 3);
+  const defaultSeals = ['ED25519 + ML-DSA-65', 'W3C VC 2.0 · SD-JWT'];
+  const rawSeals = verifiedBadges.length > 0 ? verifiedBadges : defaultSeals;
+  const formattedSeals = rawSeals.map(formatExecutiveAnchorPill).filter(Boolean).slice(0, 3);
 
-  const badgePills = cleanBadges.map((b, idx) => `
-    <g transform="translate(${52 + idx * 224}, 466)">
-      <rect width="212" height="30" rx="15" fill="rgba(255,255,255,0.03)" stroke="${border}" stroke-width="1"/>
-      <circle cx="16" cy="15" r="3.5" fill="#10b981"/>
-      <text x="29" y="19" fill="#e4e4e7" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" font-weight="600" letter-spacing="0.6">${xmlEsc(b)}</text>
+  const sealCardsSvg = formattedSeals.map((seal, idx) => `
+    <g transform="translate(${54 + idx * 238}, 368)">
+      <rect width="224" height="58" rx="12" fill="rgba(255,255,255,0.025)" stroke="${pal.rim}" stroke-width="1"/>
+      <circle cx="18" cy="20" r="3.5" fill="#10b981"/>
+      <text x="30" y="23" fill="${pal.accent}" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9" font-weight="700" letter-spacing="1.4">${xmlEsc(seal.kind)}</text>
+      <text x="18" y="44" fill="#ffffff" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif" font-size="11.5" font-weight="600" letter-spacing="0.3">${xmlEsc(seal.label)}</text>
     </g>
   `).join('');
 
   const initial = xmlEscUpper((entity.displayName || entity.username || 'U').replace(/^@/, '').slice(0, 1));
   const avatarVisual = embeddedAvatarDataUri
-    ? `<image href="${embeddedAvatarDataUri}" x="52" y="106" width="84" height="84" clip-path="url(#avatarClip)" preserveAspectRatio="xMidYMid slice"/>`
-    : `<rect x="52" y="106" width="84" height="84" rx="42" fill="#18181b"/><text x="94" y="159" fill="#ffffff" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="32" font-weight="700" text-anchor="middle">${initial}</text>`;
-
-  const radarSvg = renderCardRadarGeometry(vector, accent, border);
+    ? `<image href="${embeddedAvatarDataUri}" x="54" y="136" width="96" height="96" clip-path="url(#avatarClip)" preserveAspectRatio="xMidYMid slice"/>`
+    : `<rect x="54" y="136" width="96" height="96" rx="48" fill="rgba(255,255,255,0.05)"/><text x="102" y="196" fill="${pal.accent}" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="38" font-weight="700" text-anchor="middle">${initial}</text>`;
 
   const rawSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="630" viewBox="0 0 1000 630">
   <defs>
-    <clipPath id="avatarClip"><circle cx="94" cy="148" r="42"/></clipPath>
-    <linearGradient id="titaniumSurface" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="${bgStart}"/>
-      <stop offset="48%" stop-color="#0a0a0d"/>
-      <stop offset="100%" stop-color="#050507"/>
+    <clipPath id="avatarClip"><circle cx="102" cy="184" r="48"/></clipPath>
+    <linearGradient id="chassisBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="${pal.bg1}"/>
+      <stop offset="55%" stop-color="${pal.bg2}"/>
+      <stop offset="100%" stop-color="#040406"/>
     </linearGradient>
-    <linearGradient id="ambientGlow" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="${accent}" stop-opacity="0.14"/>
-      <stop offset="50%" stop-color="${accent}" stop-opacity="0.02"/>
-      <stop offset="100%" stop-color="${accent}" stop-opacity="0.10"/>
+    <linearGradient id="specularSheen" x1="0" y1="0" x2="1" y2="0.6">
+      <stop offset="0%" stop-color="${pal.accent}" stop-opacity="0.16"/>
+      <stop offset="45%" stop-color="#ffffff" stop-opacity="0.03"/>
+      <stop offset="100%" stop-color="${pal.accent}" stop-opacity="0.08"/>
     </linearGradient>
-    <linearGradient id="chassisRim" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="${accent}" stop-opacity="0.75"/>
-      <stop offset="50%" stop-color="rgba(255,255,255,0.16)"/>
-      <stop offset="100%" stop-color="${border}"/>
+    <linearGradient id="metallicBorder" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="${pal.accent}" stop-opacity="0.85"/>
+      <stop offset="50%" stop-color="rgba(255,255,255,0.18)"/>
+      <stop offset="100%" stop-color="${pal.rim}"/>
     </linearGradient>
   </defs>
 
@@ -450,67 +511,55 @@ export async function renderProofPackSvg({
     </trustkey:credential>
   </metadata>
 
-  <rect width="1000" height="630" rx="30" fill="#040406"/>
-  <rect x="1.5" y="1.5" width="997" height="627" rx="28.5" fill="url(#titaniumSurface)" stroke="url(#chassisRim)" stroke-width="1.5"/>
-  <rect x="1.5" y="1.5" width="997" height="627" rx="28.5" fill="url(#ambientGlow)"/>
+  <rect width="1000" height="630" rx="32" fill="#030305"/>
+  <rect x="1.5" y="1.5" width="997" height="627" rx="30.5" fill="url(#chassisBg)" stroke="url(#metallicBorder)" stroke-width="1.8"/>
+  <rect x="1.5" y="1.5" width="997" height="627" rx="30.5" fill="url(#specularSheen)"/>
 
-  <text x="52" y="54" fill="${accent}" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="11.5" font-weight="700" letter-spacing="3.5">TRUSTKEY  ·  SOVEREIGN DIGITAL PASSPORT</text>
-  <text x="52" y="74" fill="#71717a" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" letter-spacing="1.4">W3C VC 2.0  ·  SD-JWT  ·  ED25519 + NIST FIPS 204 ML-DSA-65  ·  ${xmlEscUpper(tier.title)} EDITION</text>
-
-  <g transform="translate(822, 46)">
-    <rect x="-12" y="-12" width="134" height="134" rx="16" fill="#ffffff"/>
-    <path d="${qr.svgPath}" fill="#000000" shape-rendering="crispEdges"/>
-    <text x="55" y="140" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="7.5" font-weight="600" letter-spacing="1.4" text-anchor="middle">SCAN TO VERIFY</text>
+  <g transform="translate(54, 56)">
+    <circle cx="6" cy="-4" r="5" fill="none" stroke="${pal.accent}" stroke-width="1.5"/>
+    <circle cx="6" cy="-4" r="2" fill="${pal.accent}"/>
+    <text x="20" y="0" fill="${pal.accent}" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="12" font-weight="700" letter-spacing="4">TRUSTKEY  SOVEREIGN  PASSPORT</text>
+    <text x="20" y="20" fill="#8e8e93" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" letter-spacing="1.6">W3C VC 2.0  ·  HYBRID ED25519 + NIST FIPS 204 ML-DSA-65  ·  ${xmlEscUpper(tier.title)}</text>
   </g>
 
-  <circle cx="94" cy="148" r="46" fill="none" stroke="${accent}" stroke-width="1.5" opacity="0.9"/>
+  <line x1="54" y1="98" x2="736" y2="98" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>
+
+  <g transform="translate(792, 48)">
+    <rect x="-14" y="-14" width="166" height="166" rx="18" fill="#ffffff"/>
+    <path d="${qr.svgPath}" fill="#000000" shape-rendering="crispEdges"/>
+    <text x="69" y="172" fill="${pal.accent}" font-family="ui-monospace, Menlo, monospace" font-size="8.5" font-weight="700" letter-spacing="1.6" text-anchor="middle">SCAN TO VERIFY WEB</text>
+  </g>
+
+  <circle cx="102" cy="184" r="53" fill="none" stroke="${pal.accent}" stroke-width="1.4" opacity="0.85"/>
   ${avatarVisual}
 
-  <g transform="translate(162, 114)">
-    <g>
-      <circle cx="5" cy="-4" r="3.8" fill="#10b981"/>
-      <text x="15" y="0" fill="${accent}" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" font-weight="700" letter-spacing="1.6">${continuityRaw}  ·  ${xmlEscUpper(entity.customTitle || tier.title)}  ·  LEVEL ${level}</text>
-    </g>
-    <text x="0" y="36" fill="#ffffff" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="36" font-weight="700" letter-spacing="-0.9">${safeLabel}</text>
-    <text x="0" y="62" fill="#8e8e93" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5">did:telegram:${xmlEsc(entity.entityType)}:${entity.telegramId}   ·   ${fame} FAME</text>
+  <g transform="translate(178, 144)">
+    <text x="0" y="0" fill="${pal.accent}" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="700" letter-spacing="2">${xmlEsc(roleSubtitle)}  ·  CLASS ${level}</text>
+    <text x="0" y="42" fill="#ffffff" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="40" font-weight="700" letter-spacing="-1">${xmlEsc(primaryName)}</text>
+    <text x="0" y="70" fill="#a1a1aa" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">${xmlEsc(secondaryHandle)}   ·   did:telegram:${xmlEsc(entity.entityType)}:${entity.telegramId}</text>
   </g>
 
-  <g transform="translate(52, 236)">
-    <rect width="656" height="212" rx="18" fill="rgba(255,255,255,0.02)" stroke="${border}" stroke-width="1"/>
-    <line x1="0" y1="106" x2="656" y2="106" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
-    <line x1="218" y1="0" x2="218" y2="212" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
-    <line x1="437" y1="0" x2="437" y2="212" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
+  <g transform="translate(54, 276)">
+    <line x1="0" y1="0" x2="682" y2="0" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>
+    <text x="0" y="26" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="9" font-weight="600" letter-spacing="1.5">ISSUING AUTHORITY</text>
+    <text x="0" y="48" fill="#e4e4e7" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="600">did:web:trustkey.tgcloud.ai</text>
 
-    <text x="24" y="36" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="9" font-weight="600" letter-spacing="1.4">IDENTITY ANCHOR</text>
-    <text x="24" y="76" fill="#ffffff" font-family="-apple-system, 'SF Pro Display', sans-serif" font-size="30" font-weight="700">${idVal}%</text>
-    <text x="116" y="76" fill="#10b981" font-family="ui-monospace, Menlo, monospace" font-size="10" font-weight="600">Ed25519</text>
+    <text x="276" y="26" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="9" font-weight="600" letter-spacing="1.5">IDENTITY MERKLE ROOT</text>
+    <text x="276" y="48" fill="${pal.accent}" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="600">${xmlEsc(String(merkleRoot || '').slice(0, 22).toUpperCase())}…</text>
 
-    <text x="242" y="36" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="9" font-weight="600" letter-spacing="1.4">VERIFIED WORK</text>
-    <text x="242" y="76" fill="#ffffff" font-family="-apple-system, 'SF Pro Display', sans-serif" font-size="30" font-weight="700">${creation}%</text>
-    <text x="334" y="76" fill="${accent}" font-family="ui-monospace, Menlo, monospace" font-size="10" font-weight="600">Merkle DAG</text>
-
-    <text x="461" y="36" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="9" font-weight="600" letter-spacing="1.4">BEHAVIORAL XAI</text>
-    <text x="461" y="76" fill="#ffffff" font-family="-apple-system, 'SF Pro Display', sans-serif" font-size="30" font-weight="700">${behVal}%</text>
-    <text x="553" y="76" fill="#10b981" font-family="ui-monospace, Menlo, monospace" font-size="10" font-weight="600">Welford</text>
-
-    <text x="24" y="142" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="9" font-weight="600" letter-spacing="1.4">SOVEREIGN VOUCHES</text>
-    <text x="24" y="182" fill="#ffffff" font-family="-apple-system, 'SF Pro Display', sans-serif" font-size="30" font-weight="700">${vouchVal}%</text>
-
-    <text x="242" y="142" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="9" font-weight="600" letter-spacing="1.4">SYBIL RESISTANCE</text>
-    <text x="242" y="182" fill="#ffffff" font-family="-apple-system, 'SF Pro Display', sans-serif" font-size="30" font-weight="700">${sybilVal}%</text>
-
-    <text x="461" y="142" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="9" font-weight="600" letter-spacing="1.4">SETTLEMENT TIER</text>
-    <text x="461" y="180" fill="${accent}" font-family="ui-monospace, Menlo, monospace" font-size="15.5" font-weight="700">${xmlEsc(routingDisplay)}</text>
+    <text x="530" y="26" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="9" font-weight="600" letter-spacing="1.5">POST-QUANTUM SEAL</text>
+    <text x="530" y="48" fill="#10b981" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="700">FIPS 204 VALID</text>
   </g>
 
-  ${radarSvg}
-  ${badgePills}
+  <text x="54" y="354" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="9" font-weight="600" letter-spacing="1.8">CRYPTOGRAPHICALLY BOUND ANCHORS</text>
+  ${sealCardsSvg}
 
-  <g transform="translate(52, 514)">
-    <rect width="896" height="78" rx="14" fill="rgba(255,255,255,0.02)" stroke="${border}" stroke-width="1"/>
-    <text x="22" y="30" fill="#e4e4e7" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="600" letter-spacing="1.1">${xmlEsc(mrz.line1)}</text>
-    <line x1="22" y1="41" x2="874" y2="41" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
-    <text x="22" y="62" fill="#8e8e93" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" letter-spacing="1.1">${xmlEsc(mrz.line2)}</text>
+  ${renderIntaglioGuilloche(pal.accent)}
+
+  <g transform="translate(54, 520)">
+    <rect width="892" height="74" rx="14" fill="rgba(0,0,0,0.45)" stroke="${pal.rim}" stroke-width="1"/>
+    <text x="26" y="31" fill="#e4e4e7" font-family="ui-monospace, 'Courier New', monospace" font-size="15.5" font-weight="600" letter-spacing="2.8">${xmlEsc(mrz.line1)}</text>
+    <text x="26" y="57" fill="${pal.secondary}" font-family="ui-monospace, 'Courier New', monospace" font-size="15.5" font-weight="600" letter-spacing="2.8">${xmlEsc(mrz.line2)}</text>
   </g>
 </svg>`;
 

@@ -572,7 +572,7 @@ test('E2E: Standalone enterprise verifier verifies SD-JWT offline against did.js
 test('E2E: ISO/IEC 18004 QR code decodes cleanly via jsQR to the exact verification URL', async () => {
   const { generateQrMatrix } = await import('../tgcloud/lib/qr.js');
   const jsQR = (await import('jsqr')).default;
-  const url = 'https://t.me/VerifyMeTrustOSBot?start=verify_193723111';
+  const url = 'https://app9013598020.tgcloud.ai/#q=eyJ2IjoyLCJpZCI6MTkzNzIzMTExfQ.sig';
   const { size, modules } = generateQrMatrix(url);
 
   // Rasterize with 4-module white quiet zone at 6px per module and decode with jsQR
