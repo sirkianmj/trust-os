@@ -1,5 +1,5 @@
 import { signPqcMessage, verifyPqcMessage } from './pqc.js';
-import { bytesToBase64Url } from './ed25519.js';
+import { bytesToBase64Url, base64UrlToBytes } from './ed25519.js';
 import { ISSUER_SECRET_MATERIAL } from './issuer_secret.js';
 
 const DOMAIN = new TextEncoder().encode('TRUSTKEY-ISSUER-KEY-CHECK-V1\0');
@@ -8,12 +8,7 @@ function decodeBase64Url(value, label) {
   if (typeof value !== 'string' || !/^[A-Za-z0-9_-]+$/.test(value)) {
     throw new TypeError(`${label} must be unpadded base64url`);
   }
-  const padded = value.replace(/-/g, '+').replace(/_/g, '/') +
-    '='.repeat((4 - value.length % 4) % 4);
-  let binary;
-  try { binary = atob(padded); }
-  catch { throw new TypeError(`${label} is not valid base64url`); }
-  const bytes = Uint8Array.from(binary, c => c.charCodeAt(0));
+  const bytes = base64UrlToBytes(value);
   if (!bytes.length) throw new TypeError(`${label} is empty`);
   return bytes;
 }

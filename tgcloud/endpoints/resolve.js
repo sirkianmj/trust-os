@@ -90,7 +90,8 @@ export default async function (input = {}, ctx = {}) {
       .limit(1)
       .get();
 
-    if (!latestCred) {
+    const isHybridCred = latestCred?.payload?.issuer?.keyId && String(latestCred.sdJwt || "").startsWith("eyJ");
+    if (!latestCred || !isHybridCred) {
       const vector = await recomputeTrustVector(entity.id);
       const nodes = await db
         .select()
