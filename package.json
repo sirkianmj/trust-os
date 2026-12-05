@@ -8,7 +8,10 @@
   "scripts": {
     "deploy": "tgcloud push",
     "status": "tgcloud status",
-    "run": "tgcloud run"
+    "run": "tgcloud run",
+    "test:pqc": "node --test tooling/pqc.test.mjs",
+    "test": "node --test",
+    "test:crypto": "node --test tooling/pqc.test.mjs tooling/issuer-keys.test.mjs tooling/issuer-registry-schema.test.mjs"
   },
   "dependencies": {
     "@noble/post-quantum": "^0.7.0"

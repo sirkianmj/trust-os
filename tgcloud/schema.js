@@ -339,3 +339,27 @@ export const purchaseIntents = table(
     idxPurchaseStatus: index('idx_purchase_intents_status').on(t.status),
   })
 );
+
+
+// Public issuer trust anchors only.
+// Private signing keys must remain in a dedicated secret-management system.
+export const issuerKeyRegistry = table(
+  'issuer_key_registry',
+  {
+    id: text('id').primaryKey(),
+    issuerDid: text('issuer_did').notNull(),
+    keyId: text('key_id').notNull().unique(),
+    algorithm: text('algorithm').notNull(),
+    ed25519PublicKey: text('ed25519_public_key').notNull(),
+    mlDsa65PublicKey: text('ml_dsa65_public_key').notNull(),
+    status: text('status').notNull().default('pending'),
+    createdAt: integer('created_at', { mode: 'timestamp' }).default(sql`(unixepoch())`),
+    activatedAt: integer('activated_at', { mode: 'timestamp' }),
+    revokedAt: integer('revoked_at', { mode: 'timestamp' }),
+    expiresAt: integer('expires_at', { mode: 'timestamp' }),
+  },
+  (t) => ({
+    idxIssuerDidStatus: index('idx_issuer_keys_did_status').on(t.issuerDid, t.status),
+    idxIssuerKeyStatus: index('idx_issuer_keys_key_status').on(t.keyId, t.status),
+  })
+);

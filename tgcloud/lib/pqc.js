@@ -1,3 +1,4 @@
+import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
 import { sha256Hex, canonicalJson } from './ed25519.js';
 
 export async function generatePqcCommitment({ entity, vector, merkleRoot, timestampSec = Math.floor(Date.now() / 1000) }) {
@@ -48,4 +49,154 @@ export function renderQuantumSpotHologram(x, y, radius, strokeColor, pqcShortRoo
       <text x="0" y="${r + 14}" fill="${strokeColor}" font-family="ui-monospace, Menlo, monospace" font-size="8" font-weight="700" letter-spacing="1" text-anchor="middle">PQ-ROOT: ${pqcShortRoot}</text>
     </g>
   `;
+}
+
+
+// TrustKey ML-DSA-65 cryptographic primitives.
+// Private keys remain in memory only. Persistence and trust policy
+// must be implemented by the issuer-key management layer.
+
+function toPqcMessageBytes(value) {
+  if (value instanceof Uint8Array) return value;
+  if (typeof value === 'string') return new TextEncoder().encode(value);
+  throw new TypeError('PQC message must be a string or Uint8Array');
+}
+
+export function generatePqcKeyPair() {
+  const pair = ml_dsa65.keygen();
+
+  if (!(pair?.publicKey instanceof Uint8Array) ||
+      !(pair?.secretKey instanceof Uint8Array)) {
+    throw new Error('ML-DSA key generation returned an invalid key pair');
+  }
+
+  return {
+    publicKey: pair.publicKey,
+    secretKey: pair.secretKey,
+    algorithm: 'ML-DSA-65',
+  };
+}
+
+export function signPqcMessage(message, secretKey) {
+  if (!(secretKey instanceof Uint8Array)) {
+    throw new TypeError('ML-DSA secret key must be a Uint8Array');
+  }
+
+  const signature = ml_dsa65.sign(
+    toPqcMessageBytes(message),
+    secretKey
+  );
+
+  if (!(signature instanceof Uint8Array)) {
+    throw new Error('ML-DSA signing returned an invalid signature');
+  }
+
+  return signature;
+}
+
+export function verifyPqcMessage(message, signature, publicKey) {
+  if (!(signature instanceof Uint8Array) ||
+      !(publicKey instanceof Uint8Array)) {
+    return false;
+  }
+
+  try {
+    return ml_dsa65.verify(
+      signature,
+      toPqcMessageBytes(message),
+      publicKey
+    ) === true;
+  } catch {
+    return false;
+  }
+}
+
+
+// Hybrid signature protocol v1.
+// Both Ed25519 and ML-DSA-65 sign the same domain-separated bytes.
+// Verification succeeds only when BOTH signatures are valid.
+
+const HYBRID_SIGNATURE_ALGORITHM = 'Ed25519+ML-DSA-65';
+const HYBRID_SIGNATURE_DOMAIN = 'TRUSTKEY-HYBRID-SIGNATURE-V1\0';
+
+function hybridMessageBytes(message) {
+  const body = toPqcMessageBytes(message);
+  const prefix = new TextEncoder().encode(HYBRID_SIGNATURE_DOMAIN);
+  const result = new Uint8Array(prefix.length + body.length);
+  result.set(prefix, 0);
+  result.set(body, prefix.length);
+  return result;
+}
+
+export async function signHybridMessage(
+  message,
+  ed25519PrivateKey,
+  pqcSecretKey
+) {
+  if (!ed25519PrivateKey) {
+    throw new TypeError('Ed25519 private key is required');
+  }
+
+  if (!(pqcSecretKey instanceof Uint8Array)) {
+    throw new TypeError('ML-DSA secret key must be a Uint8Array');
+  }
+
+  const bytes = hybridMessageBytes(message);
+
+  const ed25519Signature = new Uint8Array(
+    await globalThis.crypto.subtle.sign(
+      { name: 'Ed25519' },
+      ed25519PrivateKey,
+      bytes
+    )
+  );
+
+  const mlDsa65Signature = signPqcMessage(bytes, pqcSecretKey);
+
+  return {
+    algorithm: HYBRID_SIGNATURE_ALGORITHM,
+    version: 1,
+    ed25519Signature,
+    mlDsa65Signature,
+  };
+}
+
+export async function verifyHybridMessage(
+  message,
+  signatures,
+  ed25519PublicKey,
+  pqcPublicKey
+) {
+  if (
+    !signatures ||
+    signatures.algorithm !== HYBRID_SIGNATURE_ALGORITHM ||
+    signatures.version !== 1 ||
+    !(signatures.ed25519Signature instanceof Uint8Array) ||
+    !(signatures.mlDsa65Signature instanceof Uint8Array) ||
+    !ed25519PublicKey ||
+    !(pqcPublicKey instanceof Uint8Array)
+  ) {
+    return false;
+  }
+
+  try {
+    const bytes = hybridMessageBytes(message);
+
+    const edValid = await globalThis.crypto.subtle.verify(
+      { name: 'Ed25519' },
+      ed25519PublicKey,
+      signatures.ed25519Signature,
+      bytes
+    );
+
+    if (!edValid) return false;
+
+    return verifyPqcMessage(
+      bytes,
+      signatures.mlDsa65Signature,
+      pqcPublicKey
+    );
+  } catch {
+    return false;
+  }
 }
