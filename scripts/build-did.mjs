@@ -12,23 +12,23 @@ const didDocument = {
     'https://www.w3.org/ns/did/v1',
     'https://w3id.org/security/multikey/v1',
   ],
-  id: 'did:web:trustkey.tgcloud.ai',
+  id: 'did:web:app9013598020.tgcloud.ai',
   alsoKnownAs: [
     'did:web:app9013598020.tgcloud.ai',
   ],
   verificationMethod: [
     {
-      id: `did:web:trustkey.tgcloud.ai#${keySet.keyId}`,
+      id: `did:web:app9013598020.tgcloud.ai#${keySet.keyId}`,
       type: 'HybridPostQuantumVerificationKey2026',
-      controller: 'did:web:trustkey.tgcloud.ai',
+      controller: 'did:web:app9013598020.tgcloud.ai',
       hybridAlgorithm: keySet.algorithm,
       ed25519PublicKeySpki: keySet.ed25519PublicKeySpki,
       mlDsa65PublicKeyBase64Url: keySet.mlDsa65PublicKeyBase64Url,
       standard: 'FIPS 204',
     },
   ],
-  authentication: [`did:web:trustkey.tgcloud.ai#${keySet.keyId}`],
-  assertionMethod: [`did:web:trustkey.tgcloud.ai#${keySet.keyId}`],
+  authentication: [`did:web:app9013598020.tgcloud.ai#${keySet.keyId}`],
+  assertionMethod: [`did:web:app9013598020.tgcloud.ai#${keySet.keyId}`],
 };
 
 fs.rmSync('dist/.well-known', { recursive: true, force: true });

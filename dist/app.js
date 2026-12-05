@@ -1,3 +1,50 @@
+
+function injectCustomPortraitIntoSvg(svgMarkup, portraitDataUri) {
+  if (!portraitDataUri || !svgMarkup) return svgMarkup;
+  if (svgMarkup.includes('<image href=')) {
+    return svgMarkup.replace(/<image href="[^"]*"/, `<image href="${portraitDataUri}"`);
+  }
+  return svgMarkup.replace(
+    /<g transform="translate\(122, 232\)">[\s\S]*?<\/g>\s*<\/g>/,
+    `<image href="${portraitDataUri}" x="56" y="166" width="132" height="132" clip-path="url(#avatarClip)" preserveAspectRatio="xMidYMid slice"/>`
+  );
+}
+
+async function exportPassportAsPng(svgMarkup, filename = 'trustkey-passport.png') {
+  const svgBlob = new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' });
+  const url = URL.createObjectURL(svgBlob);
+  try {
+    const img = new Image();
+    img.decoding = 'async';
+    await new Promise((resolve, reject) => {
+      img.onload = resolve;
+      img.onerror = () => reject(new Error('Failed to rasterize passport image'));
+      img.src = url;
+    });
+    const scale = 2; // 1840 x 2240 Retina PNG
+    const canvas = document.createElement('canvas');
+    canvas.width = (img.naturalWidth || 920) * scale;
+    canvas.height = (img.naturalHeight || 1120) * scale;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+    const pngBlob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    const dlUrl = URL.createObjectURL(pngBlob);
+    const a = document.createElement('a');
+    a.href = dlUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(dlUrl), 4000);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 // dist/app.js — TrustKey Mini App
 import { ml_dsa65 } from './mldsa-verifier.js';
 

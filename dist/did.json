@@ -3,15 +3,15 @@
     "https://www.w3.org/ns/did/v1",
     "https://w3id.org/security/multikey/v1"
   ],
-  "id": "did:web:trustkey.tgcloud.ai",
+  "id": "did:web:app9013598020.tgcloud.ai",
   "alsoKnownAs": [
     "did:web:app9013598020.tgcloud.ai"
   ],
   "verificationMethod": [
     {
-      "id": "did:web:trustkey.tgcloud.ai#tk1-de7e846ae5581fcd44f4f7c9d7c112f3",
+      "id": "did:web:app9013598020.tgcloud.ai#tk1-de7e846ae5581fcd44f4f7c9d7c112f3",
       "type": "HybridPostQuantumVerificationKey2026",
-      "controller": "did:web:trustkey.tgcloud.ai",
+      "controller": "did:web:app9013598020.tgcloud.ai",
       "hybridAlgorithm": "Ed25519+ML-DSA-65",
       "ed25519PublicKeySpki": "MCowBQYDK2VwAyEAoQ71zeNp6av9CD4DPvVCSnbJ4pBjwyb9yEsh0tPnMU8",
       "mlDsa65PublicKeyBase64Url": "qMniMrhn2MjgzJg0efq0Wj4G_fgbhTl8DkVaHhHoGvEVT2CimA9Kh3Sg8iSLxmT8ETrsDE1blCcZiUvNnKvqcLk_0D9TN5VVPW2bHTmmlMTzA8qUNls9HWs-VeQS3Bev3hixHVmIkTg3L4V0tQJNYdtp_k-UrCyEHG7t3ea13c2-SYV7Irq3HHgdSUEp8757p_SP4OFXLxsRycdCdF3S12Xc19_LUpMkG5LpzqoTWzSn9cAovSeFZ1ZskE268zpYnWLEF5CvyJ9HSIxQlScwUgvyJH9VS4NQDn_b1xHf_73S2afNhcyjH3HXuekiS27xac3apXrpsYv6-yZVdCZgznauUcqFvvgb4S-pULyylrbOeyCeRDW1IK45ChM8ldnAeHL2oT770mYigaogiYZ8NPeXvugo3mRB4gkGtamJyfFLVXtJDdDGpTjmpzwN3N9xdJELOgsD3zKQWLr2jf01ekBa0EqFxbaotroM54D9u1_CL6TcDocjR8ntzRiW-7OhNholUryi3TzlnlYVXVFqu0bQsX7_cH7RQItjpODGbusU66NBZ4oCYbtJRlwEBixnXZh5oYLFuIXYf97UmWqt_cUYFC8MmW2huzox8jrdE3cgfvQXSLnGQhlX4tQu_GV0L1sYDKBDrJHxhe2dcOrhZB1sGlX7vcZeEGdM_arz7zKMFEOVFTf5yKjnbrOuULCvgn7HEERPPSKib91IXxnOsSoi1u15noAWUNmggqu7zu7fGST0pXVau6PTUJhnzhKzVN7aPvxUQaYyAV_WDkr1XGOi9EChsN_iv1Vl-W5mUzIepSlDYr8t-pWUedxnJEOdpHWRqNrPSvrd8XfPyO7r98gwqukVS0px4wK0dc9SHILNFCYA3IkKJBfgSnqa0qzG0O3ap5CGoMp0QI06hljYimSwpe11RjRhCGr5jrMEPjXYAS_VIQRfeRk6H1lg-tOO0Nv0B7xz0Ofzz_vD29tYasNg9WK9U8acjQEcQvGQlneyodz4ajSPpo-iMTDmD6qKKoxamE6z9RNdXMx1TTzkeCBm8mRBXiOFG7ruK1AlsqJhA0DS8aVBuOhURUDjN2AFPetTiefeol3JurCTYz3VvC2yvPleGIXpOxm8eHNgxXJVqxEzt-G9Ks3IajBV3PJoQswuWe-q_ynFs_-B-zGC2xEHWvTcibi5iqWBbbXQboWvj5nvqPsxNXtLV5FYU0aR9kMwS4Q1zb12ixeuT_t5BbSfuyNsstVBVLnLj7rGJ6iYIRvlvH48YO9X0IQwN3lzwrOMbf0aML_kecwrkVLud0c2Lo1fdrU60wVtzJXowu0GX7eKpJA2QwwUMR-Us-BkXyzOBIQ-q00hZakTr9uc5Jja5vsLEiIicpIfn5YWK75YyMGzaNu-_xYF9dmIFB26_XktJDSQTXDGflM6YUeQS48rGSKg_r9v49xzoG2e5DpNocsI2d21oxiPrXJeP1lYbhpESbS6_olGgmn1L4tQAgs13QnrjlS-elMLrrDmNWiLlAlsvz4cEoGX0iq6sOdMBWO08mKwOJedGw1M6GAUHfIkag_pmRkN_ivGY2tPyTppgCjiTR2h97NqbO6BeL11CcWrBzeO_sucZeKZKARohFGDyFbtSGORUJovE0voJ2jP_WK2oAL8KF3LZjV3Ru9-831XtiiropAoQ8TZB1tjaER68Ibgjc-qkm04nLwrQdSL56qZrVFHlm1FF1068Ukf8HklzhVrnLNFYW5Q2c3215NDd6DgLdgGF46F9PFRCuXHxUlSlBatfUBARX_yPxmV10uY8LdnxLtC-hQeamKhJHokOIbpvkfRUOGhY69inSCXREA5T8m-_43yUShXYddJfwwuirFTHsCu3gkMp91uvfiCGj3GYSBGAUzD7U6DzrxoTGVUvN8iCVTLlttfUjCbdpymJ_76bfSmSgkdE2vHwMaR6l2LEueqIBa1yFHY7CEsR4JRzraVe5TH7S-mgu-9v-b2JCfIBdcFSdaP1CP3aewJJQkQR3JTDXZKawykqWWl9_SlN2NUdDZOrs9HdP07ef0YIryu5qyY6Tegz5X9INK4rGAT1nXktvmAfns6JgcIdyErBat31SMzCLTrd8SSzUkohR7P0wOEpU1Tisl_DmzZtcA8rQOmGbmbnFwagwdSZFaoBMFeQkIgzTysVSWE0MT3gXDckxbpxRYgUVsACC0nKJSgh882Mc46Me8QO6qzwmosOg8j8GKC4v6o1AthTFgZ9__7L3RIROoBqNPmP9vTdoUQHzlIuqFqeSwpaEPd0FKPCkIG5hLjJ6VIbkGMThvwRAtbfGvSYTU09yktjyInTLTiJy_0PJ47Sym8iZMTKmFQ7KnZlPn_yDvIbUHfQPxIDOcpQ7CwXZrDAJIGzoP05MwfDUaaPgxE3KvLpvUFLxZzIE4g_CCZna9dIrPARFcnMft2sgt8Zl2YvJEPDDlSs4oHtiFDYIbQDPxrMRIYOLVHmRDgzMSVcyxdHcit6eqqZGJG50EaJ1ESAEa706aVffseq78a2gJDHJ9OUQV8gcvXiPRDXbvWbFnVQ1v8tkZNvu5AfO5Dk_g9vcnbteY3rvEXfhmeDF0b_7Usxuk",
@@ -19,9 +19,9 @@
     }
   ],
   "authentication": [
-    "did:web:trustkey.tgcloud.ai#tk1-de7e846ae5581fcd44f4f7c9d7c112f3"
+    "did:web:app9013598020.tgcloud.ai#tk1-de7e846ae5581fcd44f4f7c9d7c112f3"
   ],
   "assertionMethod": [
-    "did:web:trustkey.tgcloud.ai#tk1-de7e846ae5581fcd44f4f7c9d7c112f3"
+    "did:web:app9013598020.tgcloud.ai#tk1-de7e846ae5581fcd44f4f7c9d7c112f3"
   ]
 }

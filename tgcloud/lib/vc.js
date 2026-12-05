@@ -122,7 +122,7 @@ export async function issueVerifiableCredential({
     '@context': VC_CONTEXT,
     type: ['VerifiableCredential', 'TrustKeySovereignPassport'],
     issuer: {
-      id: 'did:web:trustkey.tgcloud.ai',
+      id: 'did:web:app9013598020.tgcloud.ai',
       keyId: keySet.keyId,
     },
     validFrom,
@@ -637,10 +637,27 @@ export async function renderProofPackSvg({
     </g>
   `).join('');
 
-  const initial = xmlEscUpper((entity.displayName || entity.username || 'U').replace(/^@/, '').slice(0, 1));
+  const seedNum = Number(String(entity.telegramId || '193723111').slice(-6)) || 193723;
+  const rotA = (seedNum % 360);
+  const rotB = ((seedNum * 7) % 360);
+  const sigilMarkup = `
+    <g transform="translate(122, 232)">
+      <circle r="64" fill="rgba(255,255,255,0.03)" stroke="${pal.accent}" stroke-width="1" opacity="0.45"/>
+      <circle r="52" fill="none" stroke="${pal.accent}" stroke-width="0.9" stroke-dasharray="4 4" opacity="0.7"/>
+      <g transform="rotate(${rotA})">
+        <polygon points="0,-44 38,-22 38,22 0,44 -38,22 -38,-22" fill="none" stroke="${pal.accent}" stroke-width="1.3" opacity="0.85"/>
+      </g>
+      <g transform="rotate(${rotB})">
+        <polygon points="0,-36 31,18 -31,18" fill="none" stroke="#ffffff" stroke-width="1.1" opacity="0.65"/>
+        <polygon points="0,36 31,-18 -31,-18" fill="none" stroke="${pal.accent}" stroke-width="1.1" opacity="0.65"/>
+      </g>
+      <circle r="16" fill="rgba(0,0,0,0.55)" stroke="${pal.accent}" stroke-width="1.4"/>
+      <circle r="5.5" fill="${pal.accent}"/>
+    </g>
+  `;
   const avatarVisual = embeddedAvatarDataUri
     ? `<image href="${embeddedAvatarDataUri}" x="56" y="166" width="132" height="132" clip-path="url(#avatarClip)" preserveAspectRatio="xMidYMid slice"/>`
-    : `<rect x="56" y="166" width="132" height="132" rx="66" fill="rgba(255,255,255,0.06)"/><text x="122" y="249" fill="${pal.accent}" font-family="'Helvetica Neue', Arial, sans-serif" font-size="54" font-weight="700" text-anchor="middle">${initial}</text>`;
+    : sigilMarkup;
 
   // Sovereign Cryptographic Identity Instrument (920 x 1120 — exact pixel-locked geometry)
   const rawSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="920" height="1120" viewBox="0 0 920 1120">
@@ -709,8 +726,8 @@ export async function renderProofPackSvg({
   <g transform="translate(56, 344)">
     <line x1="0" y1="0" x2="808" y2="0" stroke="rgba(255,255,255,0.10)" stroke-width="1"/>
 
-    <text x="0" y="28" fill="#9ca3af" font-family="'Helvetica Neue', Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="1.5">ISSUING AUTHORITY</text>
-    <text x="0" y="50" fill="#f4f4f5" font-family="'Menlo', 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="700">did:web:trustkey.tgcloud.ai</text>
+    <text x="0" y="28" fill="#9ca3af" font-family="'Helvetica Neue', Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="1.5">VERIFIED AUTHORITY</text>
+    <text x="0" y="50" fill="#f4f4f5" font-family="'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700">@VerifyMeTrustOSBot</text>
 
     <text x="310" y="28" fill="#9ca3af" font-family="'Helvetica Neue', Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="1.5">COMPOSITE TRUST INDEX</text>
     <text x="310" y="50" fill="#10b981" font-family="'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="700">${compositeScore}%  ·  ${fameStr} FAME</text>

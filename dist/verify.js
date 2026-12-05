@@ -325,7 +325,7 @@ async function boot() {
             <div class="audit-step"><span>3. SHA-256 Evidence Merkle Root Integrity</span><b style="color:#34d399;">${esc(claims.m)}… ✓</b></div>
           </div>
           <div class="kv-grid">
-            <div class="kv-item"><div class="kv-k">Issuing Authority</div><div class="kv-v">did:web:trustkey.tgcloud.ai</div></div>
+            <div class="kv-item"><div class="kv-k">Issuing Authority</div><div class="kv-v">@VerifyMeTrustOSBot (did:web:app9013598020.tgcloud.ai)</div></div>
             <div class="kv-item"><div class="kv-k">Active Signing Key</div><div class="kv-v">${esc(keyId)}</div></div>
             <div class="kv-item"><div class="kv-k">Settlement Tier</div><div class="kv-v">${esc(String(claims.rt || 'escrow').toUpperCase())} (${feePct}% FEE)</div></div>
             <div class="kv-item"><div class="kv-k">Issued Timestamp</div><div class="kv-v">${esc(issuedAt)}</div></div>

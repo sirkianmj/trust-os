@@ -428,7 +428,7 @@ registerHooks({
 test('E2E: DID Document matches active hybrid keypair and SD-JWT selective disclosure verifies', async () => {
   const didRaw = await readFile(new URL('../dist/did.json', import.meta.url), 'utf8');
   const didDoc = JSON.parse(didRaw);
-  assert.equal(didDoc.id, 'did:web:trustkey.tgcloud.ai');
+  assert.equal(didDoc.id, 'did:web:app9013598020.tgcloud.ai');
   assert.equal(didDoc.verificationMethod.length, 1);
 
   const { ensureEntityAndVector, recomputeTrustVector } = await import('../tgcloud/lib/vector.js');
