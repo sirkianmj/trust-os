@@ -214,6 +214,13 @@ export default async function (input = {}, ctx = {}) {
     return { fameList };
   } else if (action === 'get_transparency') {
     return { specs: TRANSPARENCY_SPECS };
+  } else if (action === 'upload_png_chunk') {
+    globalThis.__tkPngChunks = globalThis.__tkPngChunks || new Map();
+    const key = `${tgUser.id}:${input.uploadId || 'default'}`;
+    const list = globalThis.__tkPngChunks.get(key) || [];
+    list[Number(input.index) || 0] = String(input.chunk || '');
+    globalThis.__tkPngChunks.set(key, list);
+    return { ok: true, received: Number(input.index) || 0 };
   } else if (action === 'send_badge_to_chat') {
     const vector = await recomputeTrustVector(entity.id);
     const nodes = await db.select().from(creationNodes)
@@ -262,18 +269,27 @@ export default async function (input = {}, ctx = {}) {
       ? { inline_keyboard: [[{ text: '🌐 Open Verified Web Dossier', url: webVerifierUrl }]] }
       : undefined;
 
-    if (typeof input.pngBase64 !== 'string' || input.pngBase64.length < 100) {
-      throw new Error('Client PNG image buffer missing — please reload the Mini App and try again.');
+    let fullPngBase64 = typeof input.pngBase64 === 'string' ? input.pngBase64 : '';
+    if (input.uploadId && globalThis.__tkPngChunks) {
+      const key = `${tgUser.id}:${input.uploadId}`;
+      const parts = globalThis.__tkPngChunks.get(key);
+      if (Array.isArray(parts) && parts.length > 0) {
+        fullPngBase64 = parts.join('');
+        globalThis.__tkPngChunks.delete(key);
+      }
+    }
+    if (!fullPngBase64 || fullPngBase64.length < 100) {
+      throw new EndpointError('Client PNG image buffer missing — please reload the Mini App and try again.');
     }
 
-    const bin = atob(input.pngBase64);
+    const bin = atob(fullPngBase64);
     const pngBytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) pngBytes[i] = bin.charCodeAt(i);
 
     try {
       await api.sendPhoto({
         chat_id: tgUser.id,
-        photo: (typeof InputFile !== "undefined" ? new InputFile(pngBytes, `trustkey-passport-${entity.telegramId}.png`) : (ctx.InputFile ? new ctx.InputFile(pngBytes, `trustkey-passport-${entity.telegramId}.png`) : new File([pngBytes], `trustkey-passport-${entity.telegramId}.png`, { type: "image/png" }))),
+        photo: new InputFile(pngBytes, `trustkey-passport-${entity.telegramId}.png`),
         caption,
         parse_mode: 'HTML',
         reply_markup: replyMarkup,
@@ -282,12 +298,12 @@ export default async function (input = {}, ctx = {}) {
       if (input.asDocument) {
         await api.sendDocument({
           chat_id: tgUser.id,
-          document: (typeof InputFile !== "undefined" ? new InputFile(pngBytes, `trustkey-passport-${entity.telegramId}-HD.png`) : (ctx.InputFile ? new ctx.InputFile(pngBytes, `trustkey-passport-${entity.telegramId}-HD.png`) : new File([pngBytes], `trustkey-passport-${entity.telegramId}-HD.png`, { type: "image/png" }))),
+          document: new InputFile(pngBytes, `trustkey-passport-${entity.telegramId}-HD.png`),
           caption: 'Uncompressed Retina PNG · Embedded LSB Cryptographic Watermark',
         });
       }
     } catch (tgErr) {
-      throw new Error('Telegram delivery error: ' + (tgErr?.description || tgErr?.message || String(tgErr)));
+      throw new EndpointError('Telegram delivery error: ' + (tgErr?.description || tgErr?.message || String(tgErr)));
     }
 
     return {

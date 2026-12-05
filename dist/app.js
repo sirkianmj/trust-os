@@ -1,4 +1,27 @@
 
+async function sendPngToChatViaChunks(pngBlob, asDocument = false) {
+  const pngBase64 = await new Promise((resolve) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result || '').split(',')[1] || '');
+    r.readAsDataURL(pngBlob);
+  });
+  if (!pngBase64 || pngBase64.length < 100) {
+    throw new Error('Generated PNG image was empty');
+  }
+  const CHUNK_SIZE = 70000; // ~70 KB per RPC call (well below TGCloud body limit)
+  if (pngBase64.length <= CHUNK_SIZE) {
+    return callEndpoint('profile', { action: 'send_badge_to_chat', pngBase64, asDocument });
+  }
+  const uploadId = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  const totalChunks = Math.ceil(pngBase64.length / CHUNK_SIZE);
+  for (let i = 0; i < totalChunks; i++) {
+    const chunk = pngBase64.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
+    await callEndpoint('profile', { action: 'upload_png_chunk', uploadId, index: i, chunk });
+  }
+  return callEndpoint('profile', { action: 'send_badge_to_chat', uploadId, asDocument });
+}
+
+
 function embedLsbWatermarkInCanvas(ctx, width, height, watermarkText) {
   if (!watermarkText) return;
   const payloadBytes = new TextEncoder().encode('TKLSB1:' + watermarkText + '\0');
@@ -1541,13 +1564,8 @@ function bindTabEvents() {
         dlPngBtn.textContent = 'Sending HD PNG to Chat…';
         const rawSvg = state.profile?.proofPackSvg || state.proofPackSvg || '';
         const finalSvg = injectCustomPortraitIntoSvg(rawSvg, localStorage.getItem('tk_custom_portrait') || '');
-        const pngBlob = await renderSvgToPngBlob(finalSvg, 1.25);
-        const pngBase64 = await new Promise((resolve) => {
-          const r = new FileReader();
-          r.onload = () => resolve(String(r.result || '').split(',')[1] || '');
-          r.readAsDataURL(pngBlob);
-        });
-        await callEndpoint('profile', { action: 'send_badge_to_chat', pngBase64, asDocument: true });
+        const pngBlob = await renderSvgToPngBlob(finalSvg, 1.5);
+        await sendPngToChatViaChunks(pngBlob, true);
         showToast('Sent uncompressed 1840×2240 HD PNG to your Telegram chat');
       } catch (e) {
         showToast(e.message || 'HD PNG delivery failed');
