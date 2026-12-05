@@ -3,6 +3,9 @@ import { bytesToBase64Url, base64UrlToBytes } from './ed25519.js';
 import { ISSUER_SECRET_MATERIAL } from './issuer_secret.js';
 
 const DOMAIN = new TextEncoder().encode('TRUSTKEY-ISSUER-KEY-CHECK-V1\0');
+const ED25519_SPKI_PREFIX = new Uint8Array([
+  0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+]);
 
 function decodeBase64Url(value, label) {
   if (typeof value !== 'string' || !/^[A-Za-z0-9_-]+$/.test(value)) {
@@ -11,6 +14,17 @@ function decodeBase64Url(value, label) {
   const bytes = base64UrlToBytes(value);
   if (!bytes.length) throw new TypeError(`${label} is empty`);
   return bytes;
+}
+
+function extractRawEd25519PublicKey(spkiBytes) {
+  if (spkiBytes.length === 32) return spkiBytes;
+  if (
+    spkiBytes.length === 44 &&
+    ED25519_SPKI_PREFIX.every((b, i) => spkiBytes[i] === b)
+  ) {
+    return spkiBytes.slice(12);
+  }
+  throw new TypeError('Ed25519 public key must be 44-byte SPKI DER or 32-byte raw key');
 }
 
 function joinBytes(...parts) {
@@ -34,6 +48,7 @@ export async function loadIssuerKeySet(input) {
 
   const edPrivateBytes = decodeBase64Url(input.ed25519PrivateKeyPkcs8, 'Ed25519 private key');
   const edPublicBytes = decodeBase64Url(input.ed25519PublicKeySpki, 'Ed25519 public key');
+  const edRawPublicBytes = extractRawEd25519PublicKey(edPublicBytes);
   const pqcSecret = decodeBase64Url(input.mlDsa65SecretKey, 'ML-DSA secret key');
   const pqcPublic = decodeBase64Url(input.mlDsa65PublicKey, 'ML-DSA public key');
 
@@ -42,7 +57,7 @@ export async function loadIssuerKeySet(input) {
 
   const [edPrivateKey, edPublicKey] = await Promise.all([
     subtle.importKey('pkcs8', edPrivateBytes, { name: 'Ed25519' }, false, ['sign']),
-    subtle.importKey('spki', edPublicBytes, { name: 'Ed25519' }, false, ['verify']),
+    subtle.importKey('raw', edRawPublicBytes, { name: 'Ed25519' }, false, ['verify']),
   ]);
 
   const challenge = joinBytes(DOMAIN, new TextEncoder().encode('key-pair-validation'));
