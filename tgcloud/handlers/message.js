@@ -256,7 +256,7 @@ export default async function (message) {
       })),
     };
 
-    const bundleB64 = Buffer.from(JSON.stringify(passportBundle), 'utf8').toString('base64url');
+    const bundleB64 = stringToBase64Url(JSON.stringify(passportBundle));
     const webVerifierUrl = `https://app9013598020.tgcloud.ai/#passport=${bundleB64}`;
 
     const verifiedBadges = [
