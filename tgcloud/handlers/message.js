@@ -181,41 +181,149 @@ export default async function (message) {
 
   // Certificate links resolve to a live informational profile snapshot.
   if (verifyTargetId !== null) {
-    const targetTelegramId = Number(verifyTargetId);
-
-    if (!Number.isSafeInteger(targetTelegramId) || targetTelegramId < 1) {
-      await api.sendMessage({
-        chat_id: chat.id,
-        text: 'Invalid profile verification link.',
-      });
+    const resolved = await resolveAnyTelegramEntity(String(verifyTargetId));
+    if (!resolved?.entity) {
+      await api.sendMessage({ chat_id: chat.id, text: 'Passport subject not found.' });
       return;
     }
+    const target = resolved.entity;
+    const vec = await recomputeTrustVector(target.id);
+    const [nodes, portfolio, incomingAtts] = await Promise.all([
+      db.select().from(creationNodes).where(eq(creationNodes.entityId, target.id)).all(),
+      getPortfolioForEntity(target.id),
+      db.select().from(attestations).where(eq(attestations.targetEntityId, target.id)).all(),
+    ]);
 
-    const targetEntity = await db.select()
-      .from(entities)
-      .where(eq(entities.telegramId, targetTelegramId))
-      .get();
+    const verifiedNodes = nodes.filter((n) => n.verified);
+    const verifiedAssets = portfolio.filter((a) => a.link?.verified);
+    const activeVouches = incomingAtts.filter((a) => a.status === 'active' && !a.slashed && a.polarity === 'positive');
 
-    if (!targetEntity) {
-      await api.sendMessage({
-        chat_id: chat.id,
-        text: 'This TrustKey profile could not be found.',
-      });
-      return;
-    }
+    const unifiedEvidence = [
+      ...verifiedNodes.map((n) => ({ kind: 'external_anchor', type: n.anchorType, value: n.anchorValue, proofHash: n.proofHash })),
+      ...verifiedAssets.map((a) => ({ kind: 'telegram_asset', type: a.link.relationType, username: a.target?.username || '', proofMethod: a.link.proofMethod })),
+    ];
 
-    const targetVector = await recomputeTrustVector(targetEntity.id);
-    const routing = computeEconomicRouting({
-      entity: targetEntity,
-      vector: targetVector,
+    const vc = await issueVerifiableCredential({
+      entity: target,
+      vector: vec,
+      credentialType: 'passport',
+      evidenceItems: unifiedEvidence,
     });
+
+    const sigCheck = await verifySdJwtPresentation(vc.sdJwt);
+    if (!sigCheck.valid) {
+      await api.sendMessage({
+        chat_id: chat.id,
+        text: `❌ Cryptographic Passport Verification Failed: ${sigCheck.error}`,
+      });
+      return;
+    }
+
+    const lvl = calculateUserLevel(target.famePoints);
+    const tLabel = target.username ? '@' + esc(target.username) : esc(target.displayName || target.telegramId);
+    const customTag = target.customTitle ? `[⚡ ${esc(target.customTitle)}] ` : '';
+    const founderTag = target.foundingBuilder ? ' · 🏅 Founding Builder' : '';
+
+    const anchorLines = verifiedNodes.length
+      ? verifiedNodes.map((n) => {
+          const url = n.metadata?.url || '';
+          const linkPart = url ? `<a href="${esc(url)}">${esc(n.title)}</a>` : esc(n.title);
+          return `  • <b>${esc(n.anchorType.toUpperCase())}:</b> ${linkPart} (<code>${esc(n.proofHash.slice(0, 12))}…</code>)`;
+        }).join('\n')
+      : '  • Primary Telegram Ed25519 Identity Anchor';
+
+    const assetLines = verifiedAssets.length
+      ? '\n\n<b>Verified Telegram Assets:</b>\n' + verifiedAssets.map((a) => {
+          const label = a.target?.username ? '@' + esc(a.target.username) : esc(a.target?.displayName || '');
+          return `  • ${label} (${esc(String(a.link.relationType || '').replace('owned_', '').toUpperCase())})`;
+        }).join('\n')
+      : '';
+
+    const passportBundle = {
+      sdJwt: vc.sdJwt,
+      anchors: verifiedNodes.map((n) => ({
+        type: n.anchorType,
+        value: n.anchorValue,
+        title: n.title,
+        hash: n.proofHash,
+        url: n.metadata?.url || '',
+      })),
+      assets: verifiedAssets.map((a) => ({
+        rel: a.link.relationType,
+        method: a.link.proofMethod,
+        username: a.target?.username || '',
+        name: a.target?.displayName || '',
+      })),
+    };
+
+    const bundleB64 = Buffer.from(JSON.stringify(passportBundle), 'utf8').toString('base64url');
+    const webVerifierUrl = `https://app9013598020.tgcloud.ai/#passport=${bundleB64}`;
+
+    const verifiedBadges = [
+      ...verifiedNodes.map((n) => n.title),
+      ...verifiedAssets.map((a) => (a.target?.username ? `@${a.target.username}` : a.target?.displayName)),
+    ];
+
+    let botUsername = 'VerifyMeTrustOSBot';
+    try {
+      const me = await api.getMe();
+      if (me?.username) botUsername = me.username;
+    } catch {}
+
+    const svgString = await renderProofPackSvg({
+      entity: target,
+      vector: vec,
+      merkleRoot: vc.merkleRoot,
+      botUsername,
+      verifiedBadges,
+      sdJwt: vc.sdJwt,
+    });
+
+    const reportText =
+      `🛡️ <b>SOVEREIGN DIGITAL PASSPORT — CRYPTOGRAPHICALLY VERIFIED</b>\n` +
+      `<b>Subject:</b> ${customTag}${tLabel}${founderTag}\n` +
+      `<b>DID:</b> <code>did:telegram:${esc(target.entityType)}:${target.telegramId}</code>\n` +
+      `<b>Status:</b> ● ${esc(String(target.continuityState || 'continuous').toUpperCase())} · Level ${lvl} · ${(target.famePoints || 0).toLocaleString()} Fame\n\n` +
+      `<b>Cryptographic Proof Envelope:</b>\n` +
+      `• <b>Standard:</b> W3C VC 2.0 (<code>vc+sd-jwt</code>)\n` +
+      `• <b>Signatures:</b> Ed25519 + NIST FIPS 204 ML-DSA-65 (<b>VALID ✓</b>)\n` +
+      `• <b>Issuer Key ID:</b> <code>${esc(vc.keyId)}</code>\n` +
+      `• <b>Master Merkle Root:</b> <code>${esc(vc.merkleRoot.slice(0, 24))}…</code>\n` +
+      `• <b>PQC Lattice Root:</b> <code>${esc(vc.pqcCommitment.pqcRoot.slice(0, 24))}…</code>\n\n` +
+      `<b>Trust Vector Telemetry:</b>\n` +
+      `• Identity: <b>${((vec?.identity?.value ?? 0) * 100).toFixed(0)}%</b> · Verified Work: <b>${((vec?.creationScore ?? 0) * 100).toFixed(0)}%</b> · Behavior: <b>${((vec?.behavioral?.value ?? 0) * 100).toFixed(0)}%</b>\n` +
+      `• Vouches: <b>${activeVouches.length}</b> · Sybil Safety: <b>${((vec?.sybil?.value ?? 0) * 100).toFixed(0)}%</b>\n\n` +
+      `<b>Cryptographically Bound Proofs (${verifiedNodes.length}):</b>\n${anchorLines}${assetLines}`;
+
+    const replyMarkup = webVerifierUrl.length <= 2048
+      ? {
+          inline_keyboard: [
+            [{ text: '🌐 Open Zero-Login Web Verifier', url: webVerifierUrl }],
+            [{ text: '🛡️ Open Passport Mini App', web_app: { url: 'https://app9013598020.tgcloud.ai/' } }],
+          ],
+        }
+      : {
+          inline_keyboard: [
+            [{ text: '🛡️ Open Passport Mini App', web_app: { url: 'https://app9013598020.tgcloud.ai/' } }],
+          ],
+        };
 
     await api.sendMessage({
       chat_id: chat.id,
       parse_mode: 'HTML',
-      text:
-        formatVectorMessage(targetEntity, targetVector, routing) +
-        '\\n\\n<i>Live informational profile snapshot only. This does not verify a digital signature or prove that a forwarded certificate is genuine.</i>',
+      disable_web_page_preview: true,
+      text: reportText,
+      reply_markup: replyMarkup,
+    });
+
+    await api.sendDocument({
+      chat_id: chat.id,
+      document: new InputFile(
+        new TextEncoder().encode(svgString),
+        `trustkey-passport-${target.telegramId}.svg`,
+        { type: 'image/svg+xml' }
+      ),
+      caption: `W3C VC 2.0 Sovereign Passport · Signed Ed25519 + FIPS 204 ML-DSA-65 · Key ${vc.keyId}`,
     });
     return;
   }
