@@ -89,7 +89,7 @@ async function issueAndVerifyCredential() {
 
     const publishedKey = keys[0];
     try {
-      const didRes = await fetch('/.well-known/did.json', { cache: 'no-store' });
+      const didRes = await fetch('/did.json', { cache: 'no-store' });
       if (didRes.ok) {
         const didDoc = await didRes.json();
         const vm = Array.isArray(didDoc?.verificationMethod)

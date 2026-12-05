@@ -31,6 +31,6 @@ const didDocument = {
   assertionMethod: [`did:web:trustkey.tgcloud.ai#${keySet.keyId}`],
 };
 
-fs.mkdirSync('dist/.well-known', { recursive: true });
-fs.writeFileSync('dist/.well-known/did.json', JSON.stringify(didDocument, null, 2) + '\n');
-console.log(`Generated dist/.well-known/did.json for keyId ${keySet.keyId}`);
+fs.rmSync('dist/.well-known', { recursive: true, force: true });
+fs.writeFileSync('dist/did.json', JSON.stringify(didDocument, null, 2) + '\n');
+console.log(`Generated dist/did.json for keyId ${keySet.keyId}`);

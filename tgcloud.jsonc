@@ -3,6 +3,13 @@
   "static": {
     "source": "dist",
     "spa": true,
+    "redirects": [
+      {
+        "from": "/.well-known/did.json",
+        "to": "/did.json",
+        "status": 302
+      }
+    ],
     "headers": [
       {
         "path": "/*",
