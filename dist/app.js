@@ -177,10 +177,11 @@ async function issueAndVerifyCredential() {
     }
 
     status.textContent = `Verified locally · Hybrid Ed25519 + FIPS 204 ML-DSA-65 · Key ${publishedKey.keyId} · Merkle ${payload.credentialSubject.evidence.merkleRoot.slice(0, 16)}…`;
+    state.issuedSdJwt = issued.sdJwt || '';
     const sdBox = document.getElementById('issuedSdJwtBox');
-    const sdCode = document.getElementById('issuedSdJwtText');
-    if (sdBox && sdCode && issued.sdJwt) {
-      sdCode.textContent = issued.sdJwt;
+    const sdPreview = document.getElementById('issuedSdJwtPreview');
+    if (sdBox && sdPreview && issued.sdJwt) {
+      sdPreview.textContent = `${issued.sdJwt.slice(0, 26)}… (${issued.sdJwt.length.toLocaleString()} chars)`;
       sdBox.classList.remove('hidden');
     }
 
@@ -431,9 +432,9 @@ function renderTrustTab() {
           <button class="btn btn-primary" id="issueCredentialBtn" type="button">Issue &amp; Verify Credential</button>
           <button class="btn btn-secondary" id="sendProofPackBtn" type="button">Send Signed Card to Chat</button>
         </div>
-        <div id="issuedSdJwtBox" class="code-box hidden" style="margin-top:8px;">
-          <code id="issuedSdJwtText" style="font-size:10px;word-break:break-all;"></code>
-          <button class="btn btn-secondary" id="copySdJwtBtn" type="button">Copy SD-JWT</button>
+        <div id="issuedSdJwtBox" class="code-box hidden" style="margin-top:8px;align-items:center;justify-content:space-between;gap:8px;">
+          <code id="issuedSdJwtPreview" style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:65%;"></code>
+          <button class="btn btn-secondary" id="copySdJwtBtn" type="button" style="flex-shrink:0;">Copy SD-JWT</button>
         </div>
         <p class="hint" id="credentialStatus" role="status" aria-live="polite">No signed credential has been issued in this session.</p>
       </div>
@@ -992,7 +993,7 @@ function bindTabEvents() {
   const copySdJwtBtn = document.getElementById('copySdJwtBtn');
   if (copySdJwtBtn) {
     copySdJwtBtn.onclick = async () => {
-      const txt = document.getElementById('issuedSdJwtText')?.textContent || '';
+      const txt = state.issuedSdJwt || state.issuedCredential?.sdJwt || '';
       if (!txt) return;
       haptic('light');
       await navigator.clipboard?.writeText(txt);
