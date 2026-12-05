@@ -21,7 +21,30 @@ const state = {
   targetQuery: '',
   profile: null,
   fameList: [],
+  revealKeys: [
+    'predicate:creation_gte_0_5',
+    'predicate:continuity_continuous',
+    'predicate:sybil_safe',
+    'creationScore',
+    'behavioralScore',
+  ],
 };
+
+async function callPublicEndpoint(name, input = {}) {
+  if (tg?.Serverless?.call) {
+    return callEndpoint(name, input);
+  }
+  const res = await fetch(`/api/${name}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const json = await res.json();
+  if (!json?.ok) {
+    throw new Error(json?.description || json?.error || 'Verification request failed');
+  }
+  return json.result;
+}
 
 function callEndpoint(name, input = {}) {
   return new Promise((resolve, reject) => {
@@ -191,11 +214,23 @@ async function issueAndVerifyCredential() {
     }
 
     status.textContent = `Verified locally · Hybrid Ed25519 + FIPS 204 ML-DSA-65 · Key ${publishedKey.keyId} · Merkle ${payload.credentialSubject.evidence.merkleRoot.slice(0, 16)}…`;
-    state.issuedSdJwt = issued.sdJwt || '';
+    const selectedKeys = Array.from(document.querySelectorAll('.sd-claim-cb:checked')).map((el) => el.value);
+    let finalSdJwt = issued.sdJwt || '';
+    if (finalSdJwt && selectedKeys.length > 0) {
+      const parts = finalSdJwt.split('~');
+      const kept = parts.slice(1).filter(Boolean).filter((enc) => {
+        try {
+          const tuple = JSON.parse(new TextDecoder().decode(credentialBase64UrlToBytes(enc)));
+          return Array.isArray(tuple) && selectedKeys.includes(tuple[1]);
+        } catch { return false; }
+      });
+      finalSdJwt = `${parts[0]}~${kept.join('~')}~`;
+    }
+    state.issuedSdJwt = finalSdJwt;
     const sdBox = document.getElementById('issuedSdJwtBox');
     const sdPreview = document.getElementById('issuedSdJwtPreview');
     if (sdBox && sdPreview && issued.sdJwt) {
-      sdPreview.textContent = `${issued.sdJwt.slice(0, 26)}… (${issued.sdJwt.length.toLocaleString()} chars)`;
+      sdPreview.textContent = `${finalSdJwt.slice(0, 26)}… (${finalSdJwt.length.toLocaleString()} chars)`;
       sdBox.classList.remove('hidden');
     }
 
@@ -442,8 +477,19 @@ function renderTrustTab() {
           <span class="tag" id="credentialSignatureBadge">Unsigned</span>
         </div>
         <p class="hint">Issue a signed TrustKey credential and verify its ML-DSA-65 signature locally in this browser.</p>
+        <div class="subtext" style="margin-bottom:8px;font-size:11px;">
+          <b>Selective Disclosure (Zero-Leakage Privacy):</b> Choose which claims to reveal in your SD-JWT:
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;" id="sdClaimsPicker">
+          <label class="tag" style="cursor:pointer;"><input type="checkbox" class="sd-claim-cb" value="predicate:continuity_continuous" checked /> Continuity Proof</label>
+          <label class="tag" style="cursor:pointer;"><input type="checkbox" class="sd-claim-cb" value="predicate:creation_gte_0_5" checked /> Work ≥ 50%</label>
+          <label class="tag" style="cursor:pointer;"><input type="checkbox" class="sd-claim-cb" value="predicate:sybil_safe" checked /> Sybil-Safe</label>
+          <label class="tag" style="cursor:pointer;"><input type="checkbox" class="sd-claim-cb" value="creationScore" checked /> Exact Work %</label>
+          <label class="tag" style="cursor:pointer;"><input type="checkbox" class="sd-claim-cb" value="behavioralScore" checked /> Exact Behavior %</label>
+          <label class="tag" style="cursor:pointer;"><input type="checkbox" class="sd-claim-cb" value="famePoints" /> Fame Points</label>
+        </div>
         <div class="grid-2" style="margin-bottom:8px;">
-          <button class="btn btn-primary" id="issueCredentialBtn" type="button">Issue &amp; Verify Credential</button>
+          <button class="btn btn-primary" id="issueCredentialBtn" type="button">Issue &amp; Verify Passport</button>
           <button class="btn btn-secondary" id="sendProofPackBtn" type="button">Send Signed Card to Chat</button>
         </div>
         <div id="issuedSdJwtBox" class="code-box hidden" style="margin-top:8px;align-items:center;justify-content:space-between;gap:8px;">
@@ -810,7 +856,76 @@ function openStoreSheet() {
         if (res.freeEquipped) {
           showToast(`Equipped ${res.tier.name} free!`);
           closeModal();
-          loadProfile();
+          async function renderPublicPassportView(verifyTarget) {
+  document.getElementById('tabsNav')?.classList.add('hidden');
+  document.getElementById('tabContent').innerHTML = '<div class="skeleton"></div>';
+  try {
+    const data = await callPublicEndpoint('public_verify', { query: verifyTarget });
+    const s = data.subject;
+    document.getElementById('entityHeader').innerHTML = `
+      <div class="entity-left">
+        ${renderAvatar({ username: s.username, displayName: s.displayName, cosmeticTier: 'standard' }, 50)}
+        <div>
+          <div class="entity-name">${esc(s.username ? '@' + s.username : s.displayName || s.did)}</div>
+          <div class="subtext">Level <b>${s.level}</b> · <b>${s.famePoints.toLocaleString()} FAME</b> · <span style="color:#10b981;font-weight:700;">● CRYPTOGRAPHICALLY VERIFIED</span></div>
+        </div>
+      </div>
+    `;
+
+    const anchorsHtml = data.verifiedNodes.length
+      ? data.verifiedNodes.map((n) => `
+          <div class="list-item">
+            <b>${esc(n.title)}</b>
+            <div class="hint">${esc(n.anchorType.toUpperCase())} · SHA-256 Proof: <code>${esc(n.proofHash.slice(0, 20))}…</code></div>
+          </div>
+        `).join('')
+      : '<div class="hint">No external anchors published yet.</div>';
+
+    const assetsHtml = data.verifiedAssets.length
+      ? data.verifiedAssets.map((a) => `
+          <div class="list-item">
+            <b>${esc(a.username ? '@' + a.username : a.displayName)}</b>
+            <div class="hint">${esc(a.relationType.replace('owned_', '').toUpperCase())} · Proof: ${esc(a.proofMethod)}</div>
+          </div>
+        `).join('')
+      : '<div class="hint">Primary Telegram anchor only.</div>';
+
+    document.getElementById('tabContent').innerHTML = `
+      <div class="surface">
+        <div class="section-head">
+          <span class="section-title">Sovereign Digital Passport</span>
+          <span class="tag tag-solid">FIPS 204 ML-DSA-65</span>
+        </div>
+        <div class="proofpack-box">${data.proofPackSvg}</div>
+        <div class="code-box" style="margin-top:10px;align-items:center;justify-content:space-between;gap:8px;">
+          <code style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:65%;">${esc(data.sdJwt.slice(0, 28))}…</code>
+          <button class="btn btn-secondary copy-btn" data-copy="${esc(data.sdJwt)}" type="button">Copy SD-JWT</button>
+        </div>
+      </div>
+
+      <div class="surface">
+        <div class="section-head"><span class="section-title">Cryptographically Bound Work &amp; Identity (${data.verifiedNodes.length})</span></div>
+        ${anchorsHtml}
+      </div>
+
+      <div class="surface">
+        <div class="section-head"><span class="section-title">Verified Telegram Portfolio (${data.verifiedAssets.length})</span></div>
+        ${assetsHtml}
+      </div>
+    `;
+    bindTabEvents();
+  } catch (err) {
+    document.getElementById('tabContent').innerHTML = `<div class="surface">Verification Error: ${esc(err.message)}</div>`;
+  }
+}
+
+const urlParams = new URLSearchParams(window.location.search);
+const publicVerifyParam = urlParams.get('v') || urlParams.get('verify');
+if (publicVerifyParam && (!tg?.initData || tg.initData.length < 20)) {
+  renderPublicPassportView(publicVerifyParam);
+} else {
+  loadProfile();
+}
         } else if (res.invoiceUrl && tg?.openInvoice) {
           tg.openInvoice(res.invoiceUrl, (status) => {
             showToast(`Invoice status: ${status}`);

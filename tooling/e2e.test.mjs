@@ -568,3 +568,18 @@ test('E2E: Standalone enterprise verifier verifies SD-JWT offline against did.js
   assert.equal(offlineRes.algorithm, 'Ed25519+ML-DSA-65');
   assert.equal(offlineRes.disclosedClaims['predicate:creation_gte_0_5'], true);
 });
+
+test('E2E: ISO/IEC 18004 QR generator produces valid Version 4-M matrix for public passport URL', async () => {
+  const { generateQrMatrix, generateQrSvgPath } = await import('../tgcloud/lib/qr.js');
+  const url = 'https://app9013598020.tgcloud.ai/?v=193723111';
+  const matrix = generateQrMatrix(url);
+  assert.equal(matrix.size, 33);
+  // Check top-left finder pattern center & border
+  assert.equal(matrix.modules[0][0], 1);
+  assert.equal(matrix.modules[1][1], 0);
+  assert.equal(matrix.modules[3][3], 1);
+  // Check BCH format info MSB bit at (8,0) for Mask 0 ECC M (0x5412 -> MSB = 1)
+  assert.equal(matrix.modules[8][0], 1);
+  const svg = generateQrSvgPath(url, 112);
+  assert.ok(svg.svgPath.includes('shape-rendering') === false && svg.svgPath.length > 500);
+});

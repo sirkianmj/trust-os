@@ -364,8 +364,8 @@ export async function renderProofPackSvg({
     pqcPublicKey: keySet.mlDsa65PublicKey,
   });
 
-  const verifyUrl = `https://t.me/${botUsername}?start=verify_${entity.telegramId}`;
-  const qr = generateQrSvgPath(verifyUrl, 108);
+  const verifyUrl = `https://app9013598020.tgcloud.ai/?v=${entity.telegramId}`;
+  const qr = generateQrSvgPath(verifyUrl, 112);
   const mrz = generateCryptographicProofStrip(entity, merkleRoot, pqc.pqcShortRoot, keySet.keyId);
 
   const defaultBadges = ['ED25519 + ML-DSA-65', 'W3C VC 2.0 · SD-JWT'];
@@ -442,9 +442,9 @@ export async function renderProofPackSvg({
   </g>
 
   <!-- Minimalist QR Verification Plate -->
-  <g transform="translate(826, 86)">
-    <rect x="-8" y="-8" width="124" height="124" rx="14" fill="#ffffff"/>
-    <path d="${qr.svgPath}" fill="#09090b"/>
+  <g transform="translate(822, 82)">
+    <rect x="-12" y="-12" width="136" height="136" rx="14" fill="#ffffff"/>
+    <path d="${qr.svgPath}" fill="#000000" shape-rendering="crispEdges"/>
   </g>
 
   <!-- 6-Cell Precision Telemetry Grid -->

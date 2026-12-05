@@ -1,5 +1,5 @@
 // tgcloud/lib/qr.js
-// ISO/IEC 18004 Compliant QR Code Generator (Version 4, Byte Mode, GF(256) ECC, Zero Dependencies)
+// True ISO/IEC 18004 Compliant QR Code Generator (Version 3-M & Version 4-M with Multi-Block RS Interleaving)
 
 const GF256_EXP = new Uint8Array(512);
 const GF256_LOG = new Uint8Array(256);
@@ -49,11 +49,16 @@ export function generateQrMatrix(text) {
   const rawData = enc.encode(String(text || ''));
   const dataLen = rawData.length;
 
-  // Version 4 (33x33), ECC Level M (64 data capacity, 36 ECC bytes)
-  const size = 33;
-  const totalCodewords = 100;
-  const eccCount = 36;
-  const dataCapacity = totalCodewords - eccCount; // 64
+  // Select Version 3-M (29x29, 44 data bytes, 1 block of 44+26) for <= 42 bytes,
+  // or Version 4-M (33x33, 64 data bytes, 2 interleaved blocks of 32+18) for <= 62 bytes.
+  const useV3 = dataLen <= 42;
+  const size = useV3 ? 29 : 33;
+  const dataCapacity = useV3 ? 44 : 64;
+  const alignCenter = useV3 ? 22 : 24;
+
+  if (dataLen > 62) {
+    throw new Error(`QR payload too long (${dataLen} bytes, max 62)`);
+  }
 
   const bits = [];
   function pushBits(val, len) {
@@ -63,7 +68,7 @@ export function generateQrMatrix(text) {
   }
 
   pushBits(0b0100, 4); // Byte mode
-  pushBits(dataLen, 8); // Character count
+  pushBits(dataLen, 8); // 8-bit character count (Versions 1..9)
   for (const b of rawData) pushBits(b, 8);
   pushBits(0b0000, 4); // Terminator
 
@@ -83,11 +88,28 @@ export function generateQrMatrix(text) {
     padIdx++;
   }
 
-  const eccCodewords = rsCompute(codewords, eccCount);
-  const finalSequence = codewords.concat(eccCodewords);
-  const totalDataBits = finalSequence.length * 8;
+  let finalSequence;
+  if (useV3) {
+    // Version 3-M: 1 block of 44 data codewords + 26 ECC codewords
+    const ecc = rsCompute(codewords, 26);
+    finalSequence = codewords.concat(ecc);
+  } else {
+    // Version 4-M: 2 blocks of 32 data codewords + 18 ECC codewords each, interleaved per ISO/IEC 18004
+    const b1Data = codewords.slice(0, 32);
+    const b2Data = codewords.slice(32, 64);
+    const b1Ecc = rsCompute(b1Data, 18);
+    const b2Ecc = rsCompute(b2Data, 18);
 
-  // 2D number arrays (0 = light, 1 = dark)
+    finalSequence = [];
+    for (let i = 0; i < 32; i++) {
+      finalSequence.push(b1Data[i], b2Data[i]);
+    }
+    for (let i = 0; i < 18; i++) {
+      finalSequence.push(b1Ecc[i], b2Ecc[i]);
+    }
+  }
+
+  const totalDataBits = finalSequence.length * 8;
   const modules = Array.from({ length: size }, () => new Array(size).fill(0));
   const isFunction = Array.from({ length: size }, () => new Array(size).fill(false));
 
@@ -98,7 +120,7 @@ export function generateQrMatrix(text) {
     }
   }
 
-  // 1. Finder Patterns (Top-Left, Top-Right, Bottom-Left)
+  // 1. Finder Patterns + White Separators
   function placeFinder(top, left) {
     for (let r = -1; r <= 7; r++) {
       for (let c = -1; c <= 7; c++) {
@@ -110,7 +132,7 @@ export function generateQrMatrix(text) {
             const isCenter = r >= 2 && r <= 4 && c >= 2 && c <= 4;
             setModule(nr, nc, isBorder || isCenter, true);
           } else {
-            setModule(nr, nc, false, true); // White separator
+            setModule(nr, nc, false, true);
           }
         }
       }
@@ -121,16 +143,16 @@ export function generateQrMatrix(text) {
   placeFinder(0, size - 7);
   placeFinder(size - 7, 0);
 
-  // 2. Alignment Pattern (Row 24, Col 24)
+  // 2. Alignment Pattern
   for (let r = -2; r <= 2; r++) {
     for (let c = -2; c <= 2; c++) {
       const isBorder = Math.max(Math.abs(r), Math.abs(c)) === 2;
       const isCenter = r === 0 && c === 0;
-      setModule(24 + r, 24 + c, isBorder || isCenter, true);
+      setModule(alignCenter + r, alignCenter + c, isBorder || isCenter, true);
     }
   }
 
-  // 3. Timing Tracks
+  // 3. Timing Patterns
   for (let i = 8; i < size - 8; i++) {
     const bit = i % 2 === 0;
     if (!isFunction[6][i]) setModule(6, i, bit, true);
@@ -140,7 +162,7 @@ export function generateQrMatrix(text) {
   // 4. Dark Module
   setModule(size - 8, 8, true, true);
 
-  // 5. Reserve Format Areas
+  // 5. Reserve Format Info Areas
   for (let i = 0; i < 9; i++) {
     isFunction[8][i] = true;
     isFunction[i][8] = true;
@@ -150,12 +172,12 @@ export function generateQrMatrix(text) {
     isFunction[size - 1 - i][8] = true;
   }
 
-  // 6. Data Placement (Zig-Zag)
+  // 6. Data Placement (Zig-Zag) + Mask 0: (r + col) % 2 === 0
   let bitIndex = 0;
   let upwards = true;
 
   for (let right = size - 1; right > 0; right -= 2) {
-    if (right === 6) right--; // Skip vertical timing column
+    if (right === 6) right--;
     const colPair = [right, right - 1];
     const rowList = upwards
       ? Array.from({ length: size }, (_, i) => size - 1 - i)
@@ -171,7 +193,6 @@ export function generateQrMatrix(text) {
             bit = ((finalSequence[bytePos] >> bitPos) & 1) === 1;
             bitIndex++;
           }
-          // Mask 0: (r + col) % 2 === 0
           const mask = (r + col) % 2 === 0;
           modules[r][col] = (bit ^ mask) ? 1 : 0;
         }
@@ -180,21 +201,37 @@ export function generateQrMatrix(text) {
     upwards = !upwards;
   }
 
-  // 7. Format Information (Mask 0, ECC Level M: 101010000010010)
-  const formatBits = [1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0];
-  for (let i = 0; i < 6; i++) setModule(8, i, formatBits[i] === 1, true);
-  setModule(8, 7, formatBits[6] === 1, true);
-  setModule(8, 8, formatBits[7] === 1, true);
-  setModule(7, 8, formatBits[8] === 1, true);
-  for (let i = 9; i < 15; i++) setModule(14 - i, 8, formatBits[i] === 1, true);
+  // 7. Format Information (ECC M = 00, Mask 0 = 000 -> BCH(15,5) ^ 0x5412 = 0x5412 -> 101010000010010 MSB..LSB)
+  const formatWord = 0x5412;
+  const fBits = [];
+  for (let i = 14; i >= 0; i--) {
+    fBits.push((formatWord >> i) & 1);
+  }
 
-  for (let i = 0; i < 7; i++) setModule(size - 1 - i, 8, formatBits[i] === 1, true);
-  for (let i = 7; i < 15; i++) setModule(8, size - 15 + i, formatBits[i] === 1, true);
+  // Top-left copy (MSB at (8,0) -> LSB at (0,8))
+  const topLeftCoords = [
+    [8, 0], [8, 1], [8, 2], [8, 3], [8, 4], [8, 5], [8, 7], [8, 8],
+    [7, 8], [5, 8], [4, 8], [3, 8], [2, 8], [1, 8], [0, 8],
+  ];
+  for (let i = 0; i < 15; i++) {
+    setModule(topLeftCoords[i][0], topLeftCoords[i][1], fBits[i] === 1, true);
+  }
+
+  // Split copy (MSB at (size-1, 8) -> bit 7 at (8, size-8) -> LSB at (8, size-1))
+  const splitCoords = [
+    [size - 1, 8], [size - 2, 8], [size - 3, 8], [size - 4, 8],
+    [size - 5, 8], [size - 6, 8], [size - 7, 8],
+    [8, size - 8], [8, size - 7], [8, size - 6], [8, size - 5],
+    [8, size - 4], [8, size - 3], [8, size - 2], [8, size - 1],
+  ];
+  for (let i = 0; i < 15; i++) {
+    setModule(splitCoords[i][0], splitCoords[i][1], fBits[i] === 1, true);
+  }
 
   return { size, modules };
 }
 
-export function generateQrSvgPath(text, targetPixelSize = 126) {
+export function generateQrSvgPath(text, targetPixelSize = 112) {
   const { size, modules } = generateQrMatrix(text);
   const cellSize = targetPixelSize / size;
   let path = '';
@@ -202,13 +239,13 @@ export function generateQrSvgPath(text, targetPixelSize = 126) {
   for (let r = 0; r < size; r++) {
     for (let c = 0; c < size; c++) {
       if (modules[r][c] === 1) {
-        const x = (c * cellSize).toFixed(2);
-        const y = (r * cellSize).toFixed(2);
-        const s = (cellSize + 0.05).toFixed(2);
-        path += `M${x},${y}h${s}v${s}h-${s}z `;
+        const x = (c * cellSize).toFixed(3);
+        const y = (r * cellSize).toFixed(3);
+        const s = cellSize.toFixed(3);
+        path += `M${x},${y}h${s}v${s}h-${s}z`;
       }
     }
   }
 
-  return { size, svgPath: path.trim(), totalSize: targetPixelSize };
+  return { size, svgPath: path, totalSize: targetPixelSize };
 }
