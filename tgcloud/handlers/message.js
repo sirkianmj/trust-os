@@ -318,11 +318,7 @@ export default async function (message) {
 
     await api.sendDocument({
       chat_id: chat.id,
-      document: new InputFile(
-        new TextEncoder().encode(svgString),
-        `trustkey-passport-${target.telegramId}.svg`,
-        { type: 'image/svg+xml' }
-      ),
+      document: new InputFile(new TextEncoder().encode(svgString), `trustkey-passport-${target.telegramId}.svg`),
       caption: `W3C VC 2.0 Sovereign Passport · Signed Ed25519 + FIPS 204 ML-DSA-65 · Key ${vc.keyId}`,
     });
     return;

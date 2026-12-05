@@ -252,11 +252,7 @@ export default async function (input = {}, ctx = {}) {
     const svgBytes = new TextEncoder().encode(svgString);
     await api.sendDocument({
       chat_id: tgUser.id,
-      document: new InputFile(
-        svgBytes,
-        `trustkey-passport-${entity.telegramId}.svg`,
-        { type: 'image/svg+xml' }
-      ),
+      document: new InputFile(svgBytes, `trustkey-passport-${entity.telegramId}.svg`),
       caption:
         `TRUSTKEY SOVEREIGN DIGITAL PASSPORT\n` +
         `W3C VC 2.0 · SD-JWT · Ed25519 + FIPS 204 ML-DSA-65\n` +
