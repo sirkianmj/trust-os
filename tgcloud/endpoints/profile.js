@@ -211,61 +211,80 @@ export default async function (input = {}, ctx = {}) {
     return { fameList };
   } else if (action === 'get_transparency') {
     return { specs: TRANSPARENCY_SPECS };
-  } else if (action === 'send_badge_to_chat') {
-    const vector = await recomputeTrustVector(entity.id);
-    const nodes = await db.select().from(creationNodes)
-      .where(eq(creationNodes.entityId, entity.id)).all();
-    const portfolio = await getPortfolioForEntity(entity.id);
+  } else if (body.action === 'send_badge_to_chat') {
+    const vec = await recomputeTrustVector(entity.id);
+    const [nodes, portfolio] = await Promise.all([
+      db.select().from(creationNodes).where(eq(creationNodes.entityId, entity.id)).all(),
+      getPortfolioForEntity(entity.id),
+    ]);
     const verifiedNodes = nodes.filter((n) => n.verified);
-    const verifiedBadges = [
-      ...verifiedNodes.map((n) => n.title),
-      ...portfolio.filter((p) => p.link.verified).map((p) =>
-        p.target.username ? `@${p.target.username}` : p.target.displayName
-      ),
+    const verifiedAssets = portfolio.filter((a) => a.link?.verified);
+    const unifiedEvidence = [
+      ...verifiedNodes.map((n) => ({ kind: 'external_anchor', type: n.anchorType, value: n.anchorValue, proofHash: n.proofHash })),
+      ...verifiedAssets.map((a) => ({ kind: 'telegram_asset', type: a.link.relationType, username: a.target?.username || '', proofMethod: a.link.proofMethod })),
     ];
-
-    let botUser = 'VerifyMeTrustOSBot';
-    try {
-      const me = await api.getMe();
-      if (me?.username) botUser = me.username;
-    } catch {}
-
     const vc = await issueVerifiableCredential({
       entity,
-      vector,
-      credentialType: 'vector',
-      evidenceItems: verifiedNodes.map((n) => ({
-        nodeId: n.id,
-        anchorType: n.anchorType,
-        proofHash: n.proofHash,
-      })),
+      vector: vec,
+      credentialType: 'passport',
+      evidenceItems: unifiedEvidence,
     });
 
-    const svgString = await renderProofPackSvg({
-      entity,
-      vector,
-      merkleRoot: vc.merkleRoot,
-      botUsername: botUser,
-      verifiedBadges,
+    const passportBundle = {
       sdJwt: vc.sdJwt,
+      anchors: verifiedNodes.map((n) => ({
+        type: n.anchorType,
+        value: n.anchorValue,
+        title: n.title,
+        hash: n.proofHash,
+        url: n.metadata?.url || '',
+      })),
+      assets: verifiedAssets.map((a) => ({
+        rel: a.link.relationType,
+        method: a.link.proofMethod,
+        username: a.target?.username || '',
+        name: a.target?.displayName || '',
+      })),
+    };
+    const bundleB64 = stringToBase64Url(JSON.stringify(passportBundle));
+    const webVerifierUrl = `https://app9013598020.tgcloud.ai/verify.html#passport=${bundleB64}`;
+
+    const caption =
+      `🛡️ <b>TRUSTKEY SOVEREIGN DIGITAL PASSPORT</b>\n` +
+      `<b>Holder:</b> ${esc(entity.displayName || entity.username || entity.telegramId)}\n` +
+      `<b>Authority:</b> @VerifyMeTrustOSBot · W3C VC 2.0\n` +
+      `<b>Cryptography:</b> Ed25519 + NIST FIPS 204 ML-DSA-65\n` +
+      `<b>Merkle Root:</b> <code>${esc(vc.merkleRoot.slice(0, 24))}…</code>`;
+
+    const replyMarkup = webVerifierUrl.length <= 2048
+      ? { inline_keyboard: [[{ text: '🌐 Open Verified Web Dossier', url: webVerifierUrl }]] }
+      : undefined;
+
+    if (typeof body.pngBase64 !== 'string' || body.pngBase64.length < 100) {
+      return json({ ok: false, error: 'Client PNG buffer required for image delivery' }, 400);
+    }
+
+    const bin = atob(body.pngBase64);
+    const pngBytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) pngBytes[i] = bin.charCodeAt(i);
+
+    await api.sendPhoto({
+      chat_id: entity.telegramId,
+      photo: new InputFile(pngBytes, `trustkey-passport-${entity.telegramId}.png`),
+      caption,
+      parse_mode: 'HTML',
+      reply_markup: replyMarkup,
     });
 
-    const svgBytes = new TextEncoder().encode(svgString);
-    await api.sendDocument({
-      chat_id: tgUser.id,
-      document: new InputFile(svgBytes, `trustkey-passport-${entity.telegramId}.svg`),
-      caption:
-        `TRUSTKEY SOVEREIGN DIGITAL PASSPORT\n` +
-        `W3C VC 2.0 · SD-JWT · Ed25519 + FIPS 204 ML-DSA-65\n` +
-        `Key ID: ${vc.keyId} · Merkle: ${vc.merkleRoot.slice(0, 16)}…`,
-    });
-    return {
-      success: true,
-      delivered: 'signed_svg',
-      keyId: vc.keyId,
-      merkleRoot: vc.merkleRoot,
-      proofPackSvg: svgString,
-    };
+    if (body.asDocument) {
+      await api.sendDocument({
+        chat_id: entity.telegramId,
+        document: new InputFile(pngBytes, `trustkey-passport-${entity.telegramId}-HD.png`),
+        caption: 'Uncompressed 1840×2240 Retina PNG · Embedded LSB Cryptographic Watermark',
+      });
+    }
+
+    return json({ ok: true, sent: true });
   } else if (action === 'send_certificate') {
     const vector = await recomputeTrustVector(entity.id);
     const freshEnt = await db.select().from(entities).where(eq(entities.id, entity.id)).get();

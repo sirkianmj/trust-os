@@ -81,14 +81,18 @@ async function renderSvgToPngBlob(svgMarkup, scale = 2) {
 
 function injectCustomPortraitIntoSvg(svgMarkup, portraitDataUri) {
   if (!portraitDataUri || !svgMarkup) return svgMarkup;
-  const imgTag = `<g id="passportAvatarSlot"><image href="${portraitDataUri}" x="56" y="166" width="132" height="132" clip-path="url(#avatarClip)" preserveAspectRatio="xMidYMid slice"/></g>`;
-  if (svgMarkup.includes('id="passportAvatarSlot"')) {
-    return svgMarkup.replace(/<g id="passportAvatarSlot">[\s\S]*?<\/g>\s*(?=<\/g>|\s*<g transform="translate\(222)/, imgTag);
-  }
-  return svgMarkup.replace(
-    /<g transform="translate\(122, 232\)">[\s\S]*?<\/g>\s*<\/g>/,
-    imgTag
-  );
+  try {
+    const doc = new DOMParser().parseFromString(String(svgMarkup), 'text/html');
+    const svgEl = doc.querySelector('svg');
+    if (svgEl) {
+      const slot = svgEl.querySelector('#passportAvatarSlot');
+      if (slot) {
+        slot.innerHTML = `<image href="${portraitDataUri}" x="56" y="166" width="132" height="132" clip-path="url(#avatarClip)" preserveAspectRatio="xMidYMid slice"/>`;
+        return svgEl.outerHTML;
+      }
+    }
+  } catch {}
+  return svgMarkup;
 }
 
 async function exportPassportAsPng(svgMarkup, filename = 'trustkey-passport.png') {
