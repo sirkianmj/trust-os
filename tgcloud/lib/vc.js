@@ -17,6 +17,7 @@ import {
   verifyHybridMessage,
 } from './pqc.js';
 import { getRuntimeIssuerKeySet } from './issuer_keys.js';
+import { computeEconomicRouting } from './stars.js';
 
 const VC_CONTEXT = [
   'https://www.w3.org/ns/credentials/v2',
@@ -310,6 +311,8 @@ export async function renderProofPackSvg({
   const fame = (entity.famePoints || 0).toLocaleString();
   const level = calculateUserLevel(entity.famePoints);
   const shortRoot = String(merkleRoot || '').slice(0, 26);
+  const routing = computeEconomicRouting({ entity, vector });
+  const routingDisplay = `${routing.commissionPermille}‰ ${String(routing.routingTier || 'escrow').toUpperCase()}`;
 
   const keySet = await getRuntimeIssuerKeySet();
   const pqc = await generatePqcCommitment({
@@ -491,7 +494,7 @@ export async function renderProofPackSvg({
     <text x="590" y="60" fill="#10b981" font-family="ui-monospace, monospace" font-size="11" font-weight="700">Continuous</text>
 
     <text x="476" y="106" fill="#71717a" font-family="-apple-system, sans-serif" font-size="10" font-weight="700" letter-spacing="1.2">ECONOMIC ROUTING</text>
-    <text x="476" y="138" fill="${tier.accent}" font-family="ui-monospace, monospace" font-size="18" font-weight="800">150‰ INSTANT</text>
+    <text x="476" y="138" fill="${tier.accent}" font-family="ui-monospace, monospace" font-size="18" font-weight="800">${xmlEsc(routingDisplay)}</text>
   </g>
 
   ${badgeChips}

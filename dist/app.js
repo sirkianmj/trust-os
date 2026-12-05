@@ -152,9 +152,13 @@ async function issueAndVerifyCredential() {
       signatureBadge.textContent = 'Verified';
     }
 
-    status.textContent =
-      `Signature verified locally · ML-DSA-65 · ${publishedKey.keyId}. ` +
-      'This proves the issuer signed this payload; it does not independently prove the truth of its claims.';
+    status.textContent = `Verified locally · Hybrid Ed25519 + FIPS 204 ML-DSA-65 · Key ${publishedKey.keyId} · Merkle ${payload.credentialSubject.evidence.merkleRoot.slice(0, 16)}…`;
+    const sdBox = document.getElementById('issuedSdJwtBox');
+    const sdCode = document.getElementById('issuedSdJwtText');
+    if (sdBox && sdCode && issued.sdJwt) {
+      sdCode.textContent = issued.sdJwt;
+      sdBox.classList.remove('hidden');
+    }
 
     // Non-destructive tamper-resistance test: only a temporary copy is modified.
     const tamperedPayload = JSON.parse(JSON.stringify(payload));
@@ -399,7 +403,14 @@ function renderTrustTab() {
           <span class="tag" id="credentialSignatureBadge">Unsigned</span>
         </div>
         <p class="hint">Issue a signed TrustKey credential and verify its ML-DSA-65 signature locally in this browser.</p>
-        <button class="primary-btn" id="issueCredentialBtn" type="button">Issue &amp; Verify Credential</button>
+        <div class="grid-2" style="margin-bottom:8px;">
+          <button class="btn btn-primary" id="issueCredentialBtn" type="button">Issue &amp; Verify Credential</button>
+          <button class="btn btn-secondary" id="sendProofPackBtn" type="button">Send Signed Card to Chat</button>
+        </div>
+        <div id="issuedSdJwtBox" class="code-box hidden" style="margin-top:8px;">
+          <code id="issuedSdJwtText" style="font-size:10px;word-break:break-all;"></code>
+          <button class="btn btn-secondary" id="copySdJwtBtn" type="button">Copy SD-JWT</button>
+        </div>
         <p class="hint" id="credentialStatus" role="status" aria-live="polite">No signed credential has been issued in this session.</p>
       </div>
     ` : ''}
@@ -474,8 +485,12 @@ function renderLinkTab() {
           <span class="section-title">2. Link Channels &amp; Groups</span>
           <span class="tag">Auto-Verify</span>
         </div>
-        <div class="subtext">
-          Add <b>@${esc(botUser)}</b> as an Administrator to your channel or group. It auto-verifies immediately!
+        <div class="subtext" style="margin-bottom:8px;">
+          Add <b>@${esc(botUser)}</b> as an Administrator to your channel or group, or link it below:
+        </div>
+        <div class="stack">
+          <input id="linkAssetInput" type="text" placeholder="@channel, @group, or t.me/link" />
+          <button id="linkAssetBtn" class="btn btn-secondary" type="button">Verify &amp; Link Channel/Group</button>
         </div>
       </div>
 
@@ -501,6 +516,9 @@ function renderLinkTab() {
             <option value="git_commit">GitHub Profile or Repository URL</option>
             <option value="domain">Website Domain (DNS TXT)</option>
             <option value="orcid">ORCID Researcher ID</option>
+            <option value="doi">Academic DOI (via linked ORCID)</option>
+            <option value="zenodo">Zenodo Record ID / URL</option>
+            <option value="wikidata">Wikidata Entity QID (e.g. Q42)</option>
           </select>
           <input id="anchorValue" type="text" placeholder="e.g. https://github.com/your_name" />
           <button id="linkArtifactBtn" class="btn btn-primary">Verify &amp; Link</button>
@@ -930,6 +948,53 @@ function bindTabEvents() {
       showToast('Copied to clipboard');
     };
   });
+
+  const sendProofPackBtn = document.getElementById('sendProofPackBtn');
+  if (sendProofPackBtn) {
+    sendProofPackBtn.onclick = async () => {
+      haptic('medium');
+      sendProofPackBtn.disabled = true;
+      try {
+        const res = await callEndpoint('profile', { action: 'send_badge_to_chat' });
+        showToast(`Signed Proof Pack sent to chat (Key ${res.keyId})`);
+      } catch (e) {
+        showToast(e.message);
+      } finally {
+        sendProofPackBtn.disabled = false;
+      }
+    };
+  }
+
+  const copySdJwtBtn = document.getElementById('copySdJwtBtn');
+  if (copySdJwtBtn) {
+    copySdJwtBtn.onclick = async () => {
+      const txt = document.getElementById('issuedSdJwtText')?.textContent || '';
+      if (!txt) return;
+      haptic('light');
+      await navigator.clipboard?.writeText(txt);
+      showToast('Signed W3C VC 2.0 SD-JWT copied');
+    };
+  }
+
+  const linkAssetBtn = document.getElementById('linkAssetBtn');
+  if (linkAssetBtn) {
+    linkAssetBtn.onclick = async () => {
+      const targetQuery = document.getElementById('linkAssetInput')?.value.trim();
+      if (!targetQuery) return showToast('Enter @channel or @group first');
+      haptic('medium');
+      linkAssetBtn.disabled = true;
+      try {
+        state.profile = await callEndpoint('profile', { action: 'link_asset', targetQuery });
+        renderHeader();
+        renderTab();
+        showToast(state.profile?.linkAssetResult?.verified ? 'Channel/Group verified!' : 'Asset linked — add bot as admin to auto-verify.');
+      } catch (e) {
+        showToast(e.message);
+      } finally {
+        linkAssetBtn.disabled = false;
+      }
+    };
+  }
 
   const startBotClaimBtn = document.getElementById('startBotClaimBtn');
   if (startBotClaimBtn) {

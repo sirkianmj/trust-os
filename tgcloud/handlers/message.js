@@ -18,6 +18,7 @@ import { observeEntityBehavior } from '../lib/continuity.js';
 import { addCreationArtifact } from '../lib/provenance.js';
 import { issueSovereignAttestation } from '../lib/attestation.js';
 import { issueVerifiableCredential, renderProofPackSvg } from '../lib/vc.js';
+import { buildForwardableCertificateHtml } from '../lib/certificate.js';
 import {
   computeEconomicRouting,
   recordStarsSettlement,
@@ -407,30 +408,19 @@ export default async function (message) {
     const freshEnt = await db.select().from(entities).where(eq(entities.id, entity.id)).get();
     const me = await api.getMe();
     const nodes = await db.select().from(creationNodes).where(eq(creationNodes.entityId, entity.id)).all();
-    const portfolio = await getPortfolioForEntity(entity.id);
-    const verifiedNodes = nodes.filter((n) => n.verified);
-    const verifiedAssets = portfolio.filter((p) => p.link.verified);
-    const escHtml = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const p = (v) => `${Math.round((Number(v) || 0) * 100)}%`;
-    const tier = COSMETIC_TIERS[freshEnt.cosmeticTier] || COSMETIC_TIERS.standard;
-
-    const label = freshEnt.username ? `@${escHtml(freshEnt.username)}` : escHtml(freshEnt.displayName || freshEnt.telegramId);
-    const workLines = verifiedNodes.length ? verifiedNodes.map((n) => `• ${escHtml(n.title)}`).join('\n') : '• No external work linked yet';
-    const assetLines = verifiedAssets.length ? verifiedAssets.map((a) => `• ${a.target.username ? '@' + escHtml(a.target.username) : escHtml(a.target.displayName)}`).join('\n') : '• Primary account only';
-    const verifyLink = `https://t.me/${me.username}?start=verify_${freshEnt.telegramId}`;
-    const crown = freshEnt.customTitle ? `⚡ <b>[${escHtml(freshEnt.customTitle)}]</b> ` : (tier.key !== 'standard' ? `👑 <b>[${tier.title}]</b> ` : '');
-
+    const routing = computeEconomicRouting({ entity: freshEnt, vector: freshVec });
+    const html = buildForwardableCertificateHtml({
+      entity: freshEnt,
+      vector: freshVec,
+      routing,
+      creationNodes: nodes.filter((n) => n.verified),
+      botUsername: me?.username || 'VerifyMeTrustOSBot',
+    });
     await api.sendMessage({
       chat_id: chat.id,
       parse_mode: 'HTML',
       disable_web_page_preview: true,
-      text:
-        `<b>TRUSTKEY PROFILE SNAPSHOT</b>\n` +
-        `<i>Informational profile snapshot. It is not a cryptographically signed credential.</i>\n\n` +
-        `<blockquote><b>Account:</b> ${crown}${label}\n<b>Continuity:</b> ${escHtml(freshEnt.continuityState || 'unknown').toUpperCase()} · <b>LVL ${calculateUserLevel(freshEnt.famePoints)} (${freshEnt.famePoints.toLocaleString()} FAME)</b>\n` +
-        `<b>Identity:</b> ${p(freshVec.identity.value)}  |  <b>Work:</b> ${p(freshVec.creation.value)}  |  <b>Behavior:</b> ${p(freshVec.behavioral.value)}</blockquote>\n\n` +
-        `<blockquote expandable><b>Verified Work:</b>\n${workLines}\n\n<b>Linked Accounts &amp; Channels:</b>\n${assetLines}</blockquote>\n\n` +
-        `🔎 <a href="${verifyLink}">Verify live with @${escHtml(me.username)}</a>`,
+      text: html,
     });
     return;
   }
@@ -489,9 +479,9 @@ export default async function (message) {
     return;
   }
 
-  // Non-command message: observe continuity
-  if (text && chat.type === 'private') {
-    if (/^@[A-Za-z0-9_]{3,64}$/.test(text)) {
+  // Non-command message: observe continuity across private chats and groups (statistical features only, zero raw text stored)
+  if (text && !text.startsWith('/')) {
+    if (chat.type === 'private' && /^@[A-Za-z0-9_]{3,64}$/.test(text)) {
       const resolved = await resolveAnyTelegramEntity(text);
       if (resolved?.entity) {
         const targetVec = await db.select().from(trustVectors).where(eq(trustVectors.entityId, resolved.entity.id)).get();
@@ -505,10 +495,11 @@ export default async function (message) {
       }
     }
 
+    const isGroupChat = chat.type === 'group' || chat.type === 'supergroup';
     await observeEntityBehavior({
       entityId: entity.id,
       text,
-      groupId: null,
+      groupId: isGroupChat ? chat.id : null,
       isReply: Boolean(message.reply_to_message),
       isForward: Boolean(message.forward_origin || message.forward_date),
     });
