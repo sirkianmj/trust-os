@@ -1,12 +1,13 @@
 
 function injectCustomPortraitIntoSvg(svgMarkup, portraitDataUri) {
   if (!portraitDataUri || !svgMarkup) return svgMarkup;
-  if (svgMarkup.includes('<image href=')) {
-    return svgMarkup.replace(/<image href="[^"]*"/, `<image href="${portraitDataUri}"`);
+  const imgTag = `<g id="passportAvatarSlot"><image href="${portraitDataUri}" x="56" y="166" width="132" height="132" clip-path="url(#avatarClip)" preserveAspectRatio="xMidYMid slice"/></g>`;
+  if (svgMarkup.includes('id="passportAvatarSlot"')) {
+    return svgMarkup.replace(/<g id="passportAvatarSlot">[\s\S]*?<\/g>\s*(?=<\/g>|\s*<g transform="translate\(222)/, imgTag);
   }
   return svgMarkup.replace(
     /<g transform="translate\(122, 232\)">[\s\S]*?<\/g>\s*<\/g>/,
-    `<image href="${portraitDataUri}" x="56" y="166" width="132" height="132" clip-path="url(#avatarClip)" preserveAspectRatio="xMidYMid slice"/>`
+    imgTag
   );
 }
 
@@ -570,7 +571,7 @@ function renderTrustTab() {
       </div>
       <div class="proofpack-box" id="proofPackSvgContainer"><div id="passportPreviewBox" style="background:transparent;padding:0;border:none;">${injectCustomPortraitIntoSvg(p.proofPackSvg, localStorage.getItem('tk_custom_portrait') || '')}</div>
       <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;">
-        <button class="btn btn-primary" id="downloadPngPassportBtn" type="button" style="flex:1;">Download HD PNG</button>
+        <button class="btn btn-primary" id="downloadPngPassportBtn" type="button" style="flex:1;">Send HD PNG Image</button>
         <label class="btn btn-secondary" style="flex:1;text-align:center;cursor:pointer;margin:0;display:inline-flex;align-items:center;justify-content:center;">
           Upload Portrait Photo
           <input id="uploadPortraitInput" type="file" accept="image/*" style="display:none;" />
@@ -1452,12 +1453,23 @@ function bindTabEvents() {
   if (dlPngBtn) {
     dlPngBtn.onclick = async () => {
       try {
+        dlPngBtn.disabled = true;
+        dlPngBtn.textContent = 'Sending HD PNG to Chat…';
         const rawSvg = state.profile?.proofPackSvg || state.proofPackSvg || '';
         const finalSvg = injectCustomPortraitIntoSvg(rawSvg, localStorage.getItem('tk_custom_portrait') || '');
-        await exportPassportAsPng(finalSvg, `trustkey-passport-${state.profile?.entity?.telegramId || 'verified'}.png`);
-        showToast('Saved 1840×2240 Retina PNG passport');
+        const pngBlob = await renderSvgToPngBlob(finalSvg, 2);
+        const pngBase64 = await new Promise((resolve) => {
+          const r = new FileReader();
+          r.onload = () => resolve(String(r.result || '').split(',')[1] || '');
+          r.readAsDataURL(pngBlob);
+        });
+        await callEndpoint('profile', { action: 'send_badge_to_chat', pngBase64, asDocument: true });
+        showToast('Sent uncompressed 1840×2240 HD PNG to your Telegram chat');
       } catch (e) {
-        showToast(e.message || 'PNG export failed');
+        showToast(e.message || 'HD PNG delivery failed');
+      } finally {
+        dlPngBtn.disabled = false;
+        dlPngBtn.textContent = 'Send HD PNG Image';
       }
     };
   }

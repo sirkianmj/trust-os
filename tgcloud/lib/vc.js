@@ -655,9 +655,7 @@ export async function renderProofPackSvg({
       <circle r="5.5" fill="${pal.accent}"/>
     </g>
   `;
-  const avatarVisual = embeddedAvatarDataUri
-    ? `<image href="${embeddedAvatarDataUri}" x="56" y="166" width="132" height="132" clip-path="url(#avatarClip)" preserveAspectRatio="xMidYMid slice"/>`
-    : sigilMarkup;
+  const avatarVisual = `<g id="passportAvatarSlot">${embeddedAvatarDataUri ? `<image href="${embeddedAvatarDataUri}" x="56" y="166" width="132" height="132" clip-path="url(#avatarClip)" preserveAspectRatio="xMidYMid slice"/>` : sigilMarkup}</g>`;
 
   // Sovereign Cryptographic Identity Instrument (920 x 1120 — exact pixel-locked geometry)
   const rawSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="920" height="1120" viewBox="0 0 920 1120">
