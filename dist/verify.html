@@ -3,77 +3,107 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>TrustKey · Sovereign Digital Passport Verifier</title>
+  <title>TrustKey Protocol · Sovereign Identity &amp; Provenance Dossier</title>
   <style>
     :root {
-      --bg: #050507;
-      --surface: #0c0c10;
-      --surface-2: #121218;
+      --bg: #040406;
+      --surface: #0b0b0f;
+      --surface-2: #111117;
       --border: rgba(255, 255, 255, 0.10);
       --text: #f4f4f5;
       --muted: #8e8e93;
       --emerald: #10b981;
       --emerald-bg: rgba(16, 185, 129, 0.12);
-      --accent: #f4f4f5;
+      --gold: #fbbf24;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      background: radial-gradient(circle at 50% 0%, #14141c 0%, var(--bg) 68%);
+      background: radial-gradient(ellipse at 50% -10%, #161622 0%, var(--bg) 62%);
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif;
       min-height: 100vh;
-      padding: 28px 16px 64px;
+      padding: 24px 16px 72px;
       -webkit-font-smoothing: antialiased;
     }
-    .container { max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+    .container { max-width: 920px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
     .topbar {
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 14px 18px; border-radius: 16px;
-      background: rgba(12, 12, 16, 0.85); border: 1px solid var(--border);
-      backdrop-filter: blur(16px);
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 14px 20px; border-radius: 16px;
+      background: rgba(11, 11, 15, 0.88); border: 1px solid var(--border);
+      backdrop-filter: blur(18px);
     }
-    .brand { font-size: 12px; font-weight: 700; letter-spacing: 2.6px; color: var(--text); display: flex; align-items: center; gap: 10px; }
-    .brand-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--emerald); box-shadow: 0 0 12px var(--emerald); }
+    .brand {
+      font-size: 11.5px; font-weight: 700; letter-spacing: 2.8px; color: var(--text);
+      display: flex; align-items: center; gap: 10px;
+    }
+    .brand-emblem {
+      width: 24px; height: 16px; border: 1.5px solid var(--gold); border-radius: 3px;
+      display: inline-flex; align-items: center; justify-content: center; position: relative;
+    }
+    .brand-emblem::after {
+      content: ""; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--gold);
+    }
     .pill-verified {
-      display: inline-flex; align-items: center; gap: 6px;
-      padding: 6px 12px; border-radius: 999px;
-      background: var(--emerald-bg); border: 1px solid rgba(16, 185, 129, 0.35);
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 6px 13px; border-radius: 999px;
+      background: var(--emerald-bg); border: 1px solid rgba(16, 185, 129, 0.38);
       color: #34d399; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 11px; font-weight: 700; letter-spacing: 0.8px;
+      font-size: 11px; font-weight: 700; letter-spacing: 0.9px;
     }
     .card {
       background: var(--surface); border: 1px solid var(--border);
       border-radius: 22px; padding: 24px;
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.58);
     }
-    .hero { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; }
-    .hero-id { display: flex; align-items: center; gap: 16px; }
+    .hero { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 18px; }
+    .hero-id { display: flex; align-items: center; gap: 18px; }
     .monogram {
-      width: 64px; height: 64px; border-radius: 50%;
-      background: linear-gradient(135deg, #27272a, #09090b);
-      border: 1.5px solid rgba(255, 255, 255, 0.22);
+      width: 72px; height: 72px; border-radius: 50%;
+      background: linear-gradient(145deg, #27272a, #09090b);
+      border: 1.5px solid rgba(251, 191, 36, 0.55);
       display: flex; align-items: center; justify-content: center;
-      font-size: 26px; font-weight: 700; color: #fff;
+      font-size: 28px; font-weight: 700; color: var(--gold);
+      box-shadow: 0 0 28px rgba(251, 191, 36, 0.14);
     }
     .role-kicker {
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 10.5px; font-weight: 700; letter-spacing: 1.8px; color: #fbbf24;
+      font-size: 10.5px; font-weight: 700; letter-spacing: 1.9px; color: var(--gold);
       text-transform: uppercase; margin-bottom: 4px;
     }
-    .holder-name { font-size: 28px; font-weight: 700; letter-spacing: -0.6px; }
-    .holder-sub { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--muted); margin-top: 4px; }
+    .holder-name { font-size: 30px; font-weight: 700; letter-spacing: -0.7px; }
+    .holder-sub { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--muted); margin-top: 5px; }
+    .hero-metrics { display: flex; gap: 14px; flex-wrap: wrap; }
+    .metric-pill {
+      background: var(--surface-2); border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 14px; padding: 10px 16px; text-align: right;
+    }
+    .metric-pill span { display: block; font-family: ui-monospace, Menlo, monospace; font-size: 9.5px; color: var(--muted); letter-spacing: 1.3px; }
+    .metric-pill strong { display: block; font-size: 20px; font-weight: 700; color: #fff; margin-top: 2px; }
+    .two-col { display: grid; grid-template-columns: 1fr 1.25fr; gap: 18px; }
+    @media (max-width: 760px) { .two-col { grid-template-columns: 1fr; } }
     .section-label {
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 10.5px; font-weight: 700; letter-spacing: 1.8px;
       color: var(--muted); text-transform: uppercase; margin-bottom: 14px;
+      display: flex; align-items: center; justify-content: space-between;
     }
-    .kv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    .engine-list { display: flex; flex-direction: column; gap: 11px; }
+    .engine-row {
+      background: var(--surface-2); border: 1px solid rgba(255, 255, 255, 0.06);
+      border-radius: 12px; padding: 11px 14px;
+    }
+    .engine-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 12.5px; }
+    .engine-head b { color: #f4f4f5; font-weight: 600; }
+    .engine-head span { font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; color: #34d399; font-weight: 700; }
+    .bar-track { width: 100%; height: 5px; border-radius: 99px; background: rgba(255, 255, 255, 0.07); overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 99px; background: linear-gradient(90deg, #10b981, #fbbf24); }
+    .kv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
     .kv-item {
       background: var(--surface-2); border: 1px solid rgba(255, 255, 255, 0.06);
       border-radius: 14px; padding: 14px;
     }
-    .kv-k { font-family: ui-monospace, Menlo, monospace; font-size: 10px; color: var(--muted); letter-spacing: 1.2px; text-transform: uppercase; }
-    .kv-v { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; color: var(--text); font-weight: 600; margin-top: 6px; word-break: break-all; }
+    .kv-k { font-family: ui-monospace, Menlo, monospace; font-size: 9.5px; color: var(--muted); letter-spacing: 1.3px; text-transform: uppercase; }
+    .kv-v { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--text); font-weight: 600; margin-top: 6px; word-break: break-all; }
     .proof-list { display: flex; flex-direction: column; gap: 10px; }
     .proof-row {
       display: flex; align-items: center; justify-content: space-between; gap: 12px;
@@ -82,17 +112,17 @@
     }
     .proof-kind {
       font-family: ui-monospace, Menlo, monospace; font-size: 10px; font-weight: 700;
-      letter-spacing: 1.3px; color: #34d399; text-transform: uppercase;
+      letter-spacing: 1.4px; color: #34d399; text-transform: uppercase;
     }
-    .proof-title { font-size: 15px; font-weight: 600; color: #fff; margin-top: 2px; }
-    .proof-hash { font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: var(--muted); margin-top: 3px; }
+    .proof-title { font-size: 15px; font-weight: 600; color: #fff; margin-top: 3px; }
+    .proof-hash { font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: var(--muted); margin-top: 4px; }
     .btn {
       display: inline-flex; align-items: center; justify-content: center; gap: 6px;
       padding: 9px 14px; border-radius: 10px; font-size: 12.5px; font-weight: 600;
       text-decoration: none; cursor: pointer; border: 1px solid rgba(255, 255, 255, 0.16);
       background: rgba(255, 255, 255, 0.06); color: #fff; transition: background 0.15s;
     }
-    .btn:hover { background: rgba(255, 255, 255, 0.12); }
+    .btn:hover { background: rgba(255, 255, 255, 0.13); }
     .btn-primary { background: #fff; color: #000; border-color: #fff; }
     .btn-primary:hover { background: #e4e4e7; }
     textarea {
@@ -104,13 +134,18 @@
       background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.35);
       color: #fca5a5; padding: 16px; border-radius: 14px; font-size: 13.5px;
     }
+    .audit-step {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 14px; border-radius: 10px; background: rgba(16, 185, 129, 0.06);
+      border: 1px solid rgba(16, 185, 129, 0.22); font-family: ui-monospace, Menlo, monospace; font-size: 11.5px;
+    }
   </style>
 </head>
 <body>
   <div class="container">
     <div class="topbar">
-      <div class="brand"><span class="brand-dot"></span>TRUSTKEY SOVEREIGN PASSPORT</div>
-      <div id="statusBadge" class="pill-verified">VERIFYING…</div>
+      <div class="brand"><span class="brand-emblem"></span>TRUSTKEY SOVEREIGN PASSPORT AUTHORITY</div>
+      <div id="statusBadge" class="pill-verified">CRYPTOGRAPHIC AUDIT IN PROGRESS…</div>
     </div>
     <div id="appRoot"></div>
   </div>
