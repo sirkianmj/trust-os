@@ -276,17 +276,15 @@ function renderGuillocheWaves(width, height, strokeColor) {
   return paths;
 }
 
-function generatePassportMrz(entity, merkleRoot, pqcShortRoot) {
-  const rawName = (entity.username || entity.displayName || 'SOVEREIGN').toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const padName = (rawName + '<'.repeat(39)).slice(0, 39);
-  const line1 = `P<TKD${padName}`;
-
-  const tgId = String(entity.telegramId).padEnd(10, '<');
-  const shortHash = String(merkleRoot || '0000000000').slice(0, 8).toUpperCase();
-  const pqPart = String(pqcShortRoot || 'MLDSA6').slice(0, 6).toUpperCase();
-  const line2 = `${tgId}4IRN0000000M3612040${shortHash}${pqPart}${'<'.repeat(6)}06`;
-
-  return { line1, line2 };
+function generateCryptographicProofStrip(entity, merkleRoot, pqcShortRoot, keyId) {
+  const subjectDid = `DID:TELEGRAM:${String(entity.entityType || 'USER').toUpperCase()}:${entity.telegramId}`;
+  const rootHex = String(merkleRoot || '0'.repeat(32)).slice(0, 24).toUpperCase();
+  const pqHex = String(pqcShortRoot || '0'.repeat(16)).slice(0, 16).toUpperCase();
+  const kid = String(keyId || 'TK1-UNBOUND').toUpperCase();
+  return {
+    line1: `${subjectDid} | KEY:${kid}`,
+    line2: `MERKLE:${rootHex} | FIPS204-MLDSA65:${pqHex}`,
+  };
 }
 
 export async function renderProofPackSvg({
@@ -323,7 +321,7 @@ export async function renderProofPackSvg({
 
   const verifyUrl = `https://t.me/${botUsername}?start=verify_${entity.telegramId}`;
   const qr = generateQrSvgPath(verifyUrl, 126);
-  const mrz = generatePassportMrz(entity, merkleRoot, pqc.pqcShortRoot);
+  const mrz = generateCryptographicProofStrip(entity, merkleRoot, pqc.pqcShortRoot, keySet.keyId);
 
   const defaultBadges = ['FIPS 204 ML-DSA-65', 'ED25519 + SD-JWT VC 2.0'];
   const activeBadges = verifiedBadges.length > 0 ? verifiedBadges : defaultBadges;
@@ -504,8 +502,8 @@ export async function renderProofPackSvg({
     <text x="24" y="46" fill="#10b981" font-family="ui-monospace, Menlo, monospace" font-size="9.5">ISSUER KEY: ${xmlEsc(keySet.keyId)} · SIGNED WITH ED25519 + FIPS 204 ML-DSA-65</text>
 
     <rect x="20" y="58" width="872" height="78" rx="6" fill="#050507" stroke="${tier.border}" stroke-width="0.8"/>
-    <text x="36" y="90" fill="#a1a1aa" font-family="ui-monospace, 'Courier New', monospace" font-size="16" letter-spacing="4">${mrz.line1}</text>
-    <text x="36" y="120" fill="#a1a1aa" font-family="ui-monospace, 'Courier New', monospace" font-size="16" letter-spacing="4">${mrz.line2}</text>
+    <text x="36" y="90" fill="#a1a1aa" font-family="ui-monospace, 'Courier New', monospace" font-size="13.5" letter-spacing="1.6">${xmlEsc(mrz.line1)}</text>
+    <text x="36" y="120" fill="#a1a1aa" font-family="ui-monospace, 'Courier New', monospace" font-size="13.5" letter-spacing="1.6">${xmlEsc(mrz.line2)}</text>
   </g>
 </svg>`;
 

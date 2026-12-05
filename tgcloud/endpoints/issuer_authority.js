@@ -51,7 +51,7 @@ export default async function (input = {}, ctx = {}) {
     });
   }
 
-  const keySet = await getRuntimeIssuerKeySet(`${ISSUER_ID}:${bot.id}`);
+  const keySet = await getRuntimeIssuerKeySet();
   await ensureActiveRegistryEntry(keySet);
 
   const action = input?.action || 'issue';
