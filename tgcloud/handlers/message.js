@@ -257,7 +257,7 @@ export default async function (message) {
     };
 
     const bundleB64 = stringToBase64Url(JSON.stringify(passportBundle));
-    const webVerifierUrl = `https://app9013598020.tgcloud.ai/#passport=${bundleB64}`;
+    const webVerifierUrl = `https://app9013598020.tgcloud.ai/verify.html#passport=${bundleB64}`;
 
     const verifiedBadges = [
       ...verifiedNodes.map((n) => n.title),
@@ -316,11 +316,6 @@ export default async function (message) {
       reply_markup: replyMarkup,
     });
 
-    await api.sendDocument({
-      chat_id: chat.id,
-      document: new InputFile(new TextEncoder().encode(svgString), `trustkey-passport-${target.telegramId}.svg`),
-      caption: `W3C VC 2.0 Sovereign Passport · Signed Ed25519 + FIPS 204 ML-DSA-65 · Key ${vc.keyId}`,
-    });
     return;
   }
 

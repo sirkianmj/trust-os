@@ -568,7 +568,14 @@ function renderTrustTab() {
       <div class="section-head">
         <span class="section-title">Trust Profile Snapshot</span>
       </div>
-      <div class="proofpack-box" id="proofPackSvgContainer">${p.proofPackSvg}</div>
+      <div class="proofpack-box" id="proofPackSvgContainer"><div id="passportPreviewBox" style="background:transparent;padding:0;border:none;">${injectCustomPortraitIntoSvg(p.proofPackSvg, localStorage.getItem('tk_custom_portrait') || '')}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;">
+        <button class="btn btn-primary" id="downloadPngPassportBtn" type="button" style="flex:1;">Download HD PNG</button>
+        <label class="btn btn-secondary" style="flex:1;text-align:center;cursor:pointer;margin:0;display:inline-flex;align-items:center;justify-content:center;">
+          Upload Portrait Photo
+          <input id="uploadPortraitInput" type="file" accept="image/*" style="display:none;" />
+        </label>
+      </div></div>
     </div>
   `;
 }
@@ -1441,6 +1448,51 @@ function renderTab() {
 }
 
 function bindTabEvents() {
+  const dlPngBtn = document.getElementById('downloadPngPassportBtn');
+  if (dlPngBtn) {
+    dlPngBtn.onclick = async () => {
+      try {
+        const rawSvg = state.profile?.proofPackSvg || state.proofPackSvg || '';
+        const finalSvg = injectCustomPortraitIntoSvg(rawSvg, localStorage.getItem('tk_custom_portrait') || '');
+        await exportPassportAsPng(finalSvg, `trustkey-passport-${state.profile?.entity?.telegramId || 'verified'}.png`);
+        showToast('Saved 1840×2240 Retina PNG passport');
+      } catch (e) {
+        showToast(e.message || 'PNG export failed');
+      }
+    };
+  }
+
+  const portraitInput = document.getElementById('uploadPortraitInput');
+  if (portraitInput) {
+    portraitInput.onchange = async (ev) => {
+      const file = ev.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          canvas.width = 264;
+          canvas.height = 264;
+          const ctx = canvas.getContext('2d');
+          const minSide = Math.min(img.width, img.height);
+          const sx = (img.width - minSide) / 2;
+          const sy = (img.height - minSide) / 2;
+          ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, 264, 264);
+          const dataUri = canvas.toDataURL('image/jpeg', 0.92);
+          localStorage.setItem('tk_custom_portrait', dataUri);
+          const box = document.getElementById('passportPreviewBox');
+          const rawSvg = state.profile?.proofPackSvg || state.proofPackSvg || '';
+          if (box && rawSvg) {
+            box.innerHTML = injectCustomPortraitIntoSvg(rawSvg, dataUri);
+          }
+          showToast('Portrait photo embedded into passport');
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    };
+  }
   document.querySelectorAll('.copy-btn').forEach((btn) => {
     btn.onclick = async () => {
       haptic('light');
@@ -1455,7 +1507,17 @@ function bindTabEvents() {
       haptic('medium');
       sendProofPackBtn.disabled = true;
       try {
-        const res = await callEndpoint('profile', { action: 'send_badge_to_chat' });
+        const res = await (async () => {
+    const rawSvg = state.profile?.proofPackSvg || state.proofPackSvg || '';
+    const finalSvg = injectCustomPortraitIntoSvg(rawSvg, localStorage.getItem('tk_custom_portrait') || '');
+    const pngBlob = await renderSvgToPngBlob(finalSvg, 2);
+    const pngBase64 = await new Promise((resolve) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result || '').split(',')[1] || '');
+      r.readAsDataURL(pngBlob);
+    });
+    return callEndpoint('profile', { action: 'send_badge_to_chat', pngBase64 });
+  })();
         if (res.proofPackSvg && state.profile) {
           state.profile.proofPackSvg = res.proofPackSvg;
           const box = document.getElementById('proofPackSvgContainer');

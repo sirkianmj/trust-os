@@ -1,3 +1,4 @@
+import { stringToBase64Url } from '../lib/ed25519.js';
 // tgcloud/endpoints/profile.js
 import { api, db, EndpointError, InputFile } from 'sdk';
 import { eq, desc } from 'sdk/db';
