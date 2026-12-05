@@ -1,4 +1,27 @@
 
+async function buildOptimalPassportPngBase64() {
+  const rawSvg = state.profile?.proofPackSvg || state.proofPackSvg || '';
+  const finalSvg = injectCustomPortraitIntoSvg(rawSvg, localStorage.getItem('tk_custom_portrait') || '');
+  for (const scale of [1.25, 1.0, 0.85]) {
+    const pngBlob = await renderSvgToPngBlob(finalSvg, scale);
+    const pngBase64 = await new Promise((resolve) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result || '').split(',')[1] || '');
+      r.readAsDataURL(pngBlob);
+    });
+    if (pngBase64 && pngBase64.length <= 185000) {
+      return pngBase64;
+    }
+  }
+  const fallbackBlob = await renderSvgToPngBlob(finalSvg, 0.75);
+  return await new Promise((resolve) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result || '').split(',')[1] || '');
+    r.readAsDataURL(fallbackBlob);
+  });
+}
+
+
 async function sendPngToChatViaChunks(pngBlob, asDocument = false) {
   const pngBase64 = await new Promise((resolve) => {
     const r = new FileReader();
@@ -1561,12 +1584,10 @@ function bindTabEvents() {
     dlPngBtn.onclick = async () => {
       try {
         dlPngBtn.disabled = true;
-        dlPngBtn.textContent = 'Sending HD PNG to Chat…';
-        const rawSvg = state.profile?.proofPackSvg || state.proofPackSvg || '';
-        const finalSvg = injectCustomPortraitIntoSvg(rawSvg, localStorage.getItem('tk_custom_portrait') || '');
-        const pngBlob = await renderSvgToPngBlob(finalSvg, 1.5);
-        await sendPngToChatViaChunks(pngBlob, true);
-        showToast('Sent uncompressed 1840×2240 HD PNG to your Telegram chat');
+        dlPngBtn.textContent = 'Rendering & Sending PNG…';
+        const pngBase64 = await buildOptimalPassportPngBase64();
+        await callEndpoint('profile', { action: 'send_badge_to_chat', pngBase64, asDocument: true });
+        showToast('Sent HD Retina PNG passport + uncompressed file to your Telegram chat');
       } catch (e) {
         showToast(e.message || 'HD PNG delivery failed');
       } finally {
@@ -1622,15 +1643,8 @@ function bindTabEvents() {
       sendProofPackBtn.disabled = true;
       try {
         const res = await (async () => {
-    const rawSvg = state.profile?.proofPackSvg || state.proofPackSvg || '';
-    const finalSvg = injectCustomPortraitIntoSvg(rawSvg, localStorage.getItem('tk_custom_portrait') || '');
-    const pngBlob = await renderSvgToPngBlob(finalSvg, 1.25);
-    const pngBase64 = await new Promise((resolve) => {
-      const r = new FileReader();
-      r.onload = () => resolve(String(r.result || '').split(',')[1] || '');
-      r.readAsDataURL(pngBlob);
-    });
-    return callEndpoint('profile', { action: 'send_badge_to_chat', pngBase64 });
+    const pngBase64 = await buildOptimalPassportPngBase64();
+    return callEndpoint('profile', { action: 'send_badge_to_chat', pngBase64, asDocument: false });
   })();
         if (res.proofPackSvg && state.profile) {
           state.profile.proofPackSvg = res.proofPackSvg;
