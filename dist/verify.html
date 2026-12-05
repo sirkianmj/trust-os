@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>TrustKey · Sovereign Digital Passport Verifier</title>
+  <style>
+    :root {
+      --bg: #050507;
+      --surface: #0c0c10;
+      --surface-2: #121218;
+      --border: rgba(255, 255, 255, 0.10);
+      --text: #f4f4f5;
+      --muted: #8e8e93;
+      --emerald: #10b981;
+      --emerald-bg: rgba(16, 185, 129, 0.12);
+      --accent: #f4f4f5;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: radial-gradient(circle at 50% 0%, #14141c 0%, var(--bg) 68%);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif;
+      min-height: 100vh;
+      padding: 28px 16px 64px;
+      -webkit-font-smoothing: antialiased;
+    }
+    .container { max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 14px 18px; border-radius: 16px;
+      background: rgba(12, 12, 16, 0.85); border: 1px solid var(--border);
+      backdrop-filter: blur(16px);
+    }
+    .brand { font-size: 12px; font-weight: 700; letter-spacing: 2.6px; color: var(--text); display: flex; align-items: center; gap: 10px; }
+    .brand-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--emerald); box-shadow: 0 0 12px var(--emerald); }
+    .pill-verified {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 6px 12px; border-radius: 999px;
+      background: var(--emerald-bg); border: 1px solid rgba(16, 185, 129, 0.35);
+      color: #34d399; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px; font-weight: 700; letter-spacing: 0.8px;
+    }
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 22px; padding: 24px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+    }
+    .hero { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; }
+    .hero-id { display: flex; align-items: center; gap: 16px; }
+    .monogram {
+      width: 64px; height: 64px; border-radius: 50%;
+      background: linear-gradient(135deg, #27272a, #09090b);
+      border: 1.5px solid rgba(255, 255, 255, 0.22);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 26px; font-weight: 700; color: #fff;
+    }
+    .role-kicker {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10.5px; font-weight: 700; letter-spacing: 1.8px; color: #fbbf24;
+      text-transform: uppercase; margin-bottom: 4px;
+    }
+    .holder-name { font-size: 28px; font-weight: 700; letter-spacing: -0.6px; }
+    .holder-sub { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--muted); margin-top: 4px; }
+    .section-label {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10.5px; font-weight: 700; letter-spacing: 1.8px;
+      color: var(--muted); text-transform: uppercase; margin-bottom: 14px;
+    }
+    .kv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    .kv-item {
+      background: var(--surface-2); border: 1px solid rgba(255, 255, 255, 0.06);
+      border-radius: 14px; padding: 14px;
+    }
+    .kv-k { font-family: ui-monospace, Menlo, monospace; font-size: 10px; color: var(--muted); letter-spacing: 1.2px; text-transform: uppercase; }
+    .kv-v { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; color: var(--text); font-weight: 600; margin-top: 6px; word-break: break-all; }
+    .proof-list { display: flex; flex-direction: column; gap: 10px; }
+    .proof-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      background: var(--surface-2); border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 14px; padding: 14px 16px;
+    }
+    .proof-kind {
+      font-family: ui-monospace, Menlo, monospace; font-size: 10px; font-weight: 700;
+      letter-spacing: 1.3px; color: #34d399; text-transform: uppercase;
+    }
+    .proof-title { font-size: 15px; font-weight: 600; color: #fff; margin-top: 2px; }
+    .proof-hash { font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: var(--muted); margin-top: 3px; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      padding: 9px 14px; border-radius: 10px; font-size: 12.5px; font-weight: 600;
+      text-decoration: none; cursor: pointer; border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.06); color: #fff; transition: background 0.15s;
+    }
+    .btn:hover { background: rgba(255, 255, 255, 0.12); }
+    .btn-primary { background: #fff; color: #000; border-color: #fff; }
+    .btn-primary:hover { background: #e4e4e7; }
+    textarea {
+      width: 100%; background: var(--surface-2); color: #fff;
+      border: 1px solid var(--border); border-radius: 12px; padding: 12px;
+      font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; resize: vertical;
+    }
+    .error-banner {
+      background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.35);
+      color: #fca5a5; padding: 16px; border-radius: 14px; font-size: 13.5px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="topbar">
+      <div class="brand"><span class="brand-dot"></span>TRUSTKEY SOVEREIGN PASSPORT</div>
+      <div id="statusBadge" class="pill-verified">VERIFYING…</div>
+    </div>
+    <div id="appRoot"></div>
+  </div>
+  <script type="module" src="/verify.js"></script>
+</body>
+</html>

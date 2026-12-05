@@ -22,7 +22,7 @@ const VC_CONTEXT = [
   'https://trustkey.tgcloud.ai/contexts/v1',
 ];
 
-const PUBLIC_WEB_ORIGIN = 'https://app9013598020.tgcloud.ai';
+const PUBLIC_WEB_ORIGIN = 'https://app9013598020.tgcloud.ai/verify.html';
 
 function xmlEsc(s) {
   return String(s ?? '')
@@ -307,7 +307,47 @@ export async function verifySdJwtPresentation(
   }
 }
 
+function normalizeStructuredAnchors(verifiedBadges) {
+  return (Array.isArray(verifiedBadges) ? verifiedBadges : []).slice(0, 6).map((item) => {
+    if (item && typeof item === 'object') {
+      return {
+        type: String(item.type || 'anchor'),
+        title: String(item.title || item.value || '').slice(0, 48),
+        value: String(item.value || '').slice(0, 64),
+        url: String(item.url || '').slice(0, 96),
+        hash: String(item.hash || '').slice(0, 24),
+      };
+    }
+    const raw = String(item || '').trim();
+    if (/^GitHub:/i.test(raw)) {
+      const slug = raw.replace(/^GitHub:\s*@?/i, '');
+      return { type: 'git_commit', title: raw, value: slug, url: 'https://github.com/' + slug };
+    }
+    if (/^ORCID:/i.test(raw)) {
+      const id = raw.replace(/^ORCID:\s*/i, '');
+      return { type: 'orcid', title: raw, value: id, url: 'https://orcid.org/' + id };
+    }
+    if (/^Domain:/i.test(raw)) {
+      const dom = raw.replace(/^Domain:\s*/i, '');
+      return { type: 'domain', title: raw, value: dom, url: 'https://' + dom };
+    }
+    if (/^Wikidata:/i.test(raw)) {
+      const m = raw.match(/\((Q\d+)\)/);
+      return { type: 'wikidata', title: raw, value: m ? m[1] : raw, url: m ? 'https://www.wikidata.org/wiki/' + m[1] : '' };
+    }
+    if (/^Zenodo:/i.test(raw)) {
+      const id = raw.replace(/^.*zenodo\./i, '');
+      return { type: 'zenodo', title: raw, value: id, url: 'https://zenodo.org/records/' + id };
+    }
+    if (raw.startsWith('@')) {
+      return { type: 'telegram', title: raw, value: raw.slice(1), url: 'https://t.me/' + raw.slice(1) };
+    }
+    return { type: 'verified_anchor', title: raw.slice(0, 48), value: raw.slice(0, 48), url: '' };
+  });
+}
+
 async function createCompactQrVerificationUrl(entity, merkleRoot, pqcRoot, verifiedBadges, keySet) {
+  const structuredAnchors = normalizeStructuredAnchors(verifiedBadges);
   const compactClaims = {
     v: 2,
     k: keySet.keyId,
@@ -320,7 +360,7 @@ async function createCompactQrVerificationUrl(entity, merkleRoot, pqcRoot, verif
     f: Number(entity.famePoints || 0),
     m: String(merkleRoot || '').slice(0, 32),
     pq: String(pqcRoot || '').slice(0, 32),
-    b: verifiedBadges.slice(0, 5),
+    a: structuredAnchors,
     ts: Math.floor(Date.now() / 1000),
   };
 
@@ -334,10 +374,11 @@ async function createCompactQrVerificationUrl(entity, merkleRoot, pqcRoot, verif
   const sigBuf = await crypto.subtle.sign('Ed25519', keySet.ed25519PrivateKey, msg);
   const sigB64 = bytesToBase64Url(new Uint8Array(sigBuf));
 
-  return `${PUBLIC_WEB_ORIGIN}/#q=${payloadB64}.${sigB64}`;
+  return `${PUBLIC_WEB_ORIGIN}#q=${payloadB64}.${sigB64}`;
 }
 
-function formatExecutiveAnchorPill(raw) {
+function formatExecutiveAnchorPill(input) {
+  const raw = input && typeof input === 'object' ? (input.title || input.value || '') : input;
   const s = String(raw || '').trim();
   if (!s) return null;
   if (/^GitHub:/i.test(s)) {
