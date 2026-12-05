@@ -1021,7 +1021,12 @@ function bindTabEvents() {
       sendProofPackBtn.disabled = true;
       try {
         const res = await callEndpoint('profile', { action: 'send_badge_to_chat' });
-        showToast(`Signed Proof Pack sent to chat (Key ${res.keyId})`);
+        if (res.proofPackSvg && state.profile) {
+          state.profile.proofPackSvg = res.proofPackSvg;
+          const box = document.getElementById('proofPackSvgContainer');
+          if (box) box.innerHTML = res.proofPackSvg;
+        }
+        showToast(`Signed Sovereign Passport sent to chat (Key ${res.keyId})`);
       } catch (e) {
         showToast(e.message);
       } finally {

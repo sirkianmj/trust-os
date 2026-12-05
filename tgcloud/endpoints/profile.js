@@ -211,13 +211,13 @@ export default async function (input = {}, ctx = {}) {
   } else if (action === 'get_transparency') {
     return { specs: TRANSPARENCY_SPECS };
   } else if (action === 'send_badge_to_chat') {
-    // This is an unsigned visual proof pack, not an issuer-signed credential.
     const vector = await recomputeTrustVector(entity.id);
     const nodes = await db.select().from(creationNodes)
       .where(eq(creationNodes.entityId, entity.id)).all();
     const portfolio = await getPortfolioForEntity(entity.id);
+    const verifiedNodes = nodes.filter((n) => n.verified);
     const verifiedBadges = [
-      ...nodes.filter((n) => n.verified).map((n) => n.title),
+      ...verifiedNodes.map((n) => n.title),
       ...portfolio.filter((p) => p.link.verified).map((p) =>
         p.target.username ? `@${p.target.username}` : p.target.displayName
       ),
@@ -229,13 +229,24 @@ export default async function (input = {}, ctx = {}) {
       if (me?.username) botUser = me.username;
     } catch {}
 
-    const proofHash = nodes.find((n) => n.verified && n.proofHash)?.proofHash || '';
+    const vc = await issueVerifiableCredential({
+      entity,
+      vector,
+      credentialType: 'vector',
+      evidenceItems: verifiedNodes.map((n) => ({
+        nodeId: n.id,
+        anchorType: n.anchorType,
+        proofHash: n.proofHash,
+      })),
+    });
+
     const svgString = await renderProofPackSvg({
       entity,
       vector,
-      merkleRoot: proofHash,
+      merkleRoot: vc.merkleRoot,
       botUsername: botUser,
       verifiedBadges,
+      sdJwt: vc.sdJwt,
     });
 
     const svgBytes = new TextEncoder().encode(svgString);
@@ -243,15 +254,21 @@ export default async function (input = {}, ctx = {}) {
       chat_id: tgUser.id,
       document: new InputFile(
         svgBytes,
-        `trustkey-proof-pack-${entity.telegramId}.svg`,
+        `trustkey-passport-${entity.telegramId}.svg`,
         { type: 'image/svg+xml' }
       ),
       caption:
-        `TRUSTKEY VISUAL PROOF PACK\\n` +
-        `Unsigned informational snapshot.\\n` +
-        `No issuer signature or PQC credential is claimed.`,
+        `TRUSTKEY SOVEREIGN DIGITAL PASSPORT\n` +
+        `W3C VC 2.0 · SD-JWT · Ed25519 + FIPS 204 ML-DSA-65\n` +
+        `Key ID: ${vc.keyId} · Merkle: ${vc.merkleRoot.slice(0, 16)}…`,
     });
-    return { success: true, delivered: 'unsigned_svg' };
+    return {
+      success: true,
+      delivered: 'signed_svg',
+      keyId: vc.keyId,
+      merkleRoot: vc.merkleRoot,
+      proofPackSvg: svgString,
+    };
   } else if (action === 'send_certificate') {
     const vector = await recomputeTrustVector(entity.id);
     const freshEnt = await db.select().from(entities).where(eq(entities.id, entity.id)).get();

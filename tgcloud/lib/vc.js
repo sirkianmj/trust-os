@@ -261,20 +261,60 @@ export async function verifySdJwtPresentation(presentation, issuerKeySet = null)
   }
 }
 
-function renderGuillocheWaves(width, height, strokeColor) {
-  let paths = '';
-  const bands = [0.22, 0.40, 0.58, 0.76];
-  for (let b = 0; b < bands.length; b++) {
-    const baseY = height * bands[b];
-    let d = `M 0,${baseY} `;
-    for (let x = 0; x <= width; x += 10) {
-      const theta = (x / width) * Math.PI * 12 + b * 1.8;
-      const y = baseY + Math.sin(theta) * 14 + Math.cos(theta * 1.6) * 7;
-      d += `L ${x},${y.toFixed(1)} `;
-    }
-    paths += `<path d="${d}" fill="none" stroke="${strokeColor}" stroke-width="0.5" opacity="0.18"/>`;
-  }
-  return paths;
+function renderCardRadarGeometry(vector, accentColor) {
+  const axes = [
+    { key: 'identity', label: 'ID' },
+    { key: 'creation', label: 'WORK' },
+    { key: 'behavioral', label: 'BEH' },
+    { key: 'provenance', label: 'HIST' },
+    { key: 'vouch', label: 'VOUCH' },
+    { key: 'economic', label: 'XTR' },
+    { key: 'sybil', label: 'SAFE' },
+  ];
+  const cx = 846;
+  const cy = 324;
+  const r = 64;
+  const n = axes.length;
+
+  const rings = [0.33, 0.66, 1].map((scale) => {
+    const pts = axes.map((_, i) => {
+      const a = -Math.PI / 2 + (2 * Math.PI * i) / n;
+      return `${(cx + r * scale * Math.cos(a)).toFixed(1)},${(cy + r * scale * Math.sin(a)).toFixed(1)}`;
+    }).join(' ');
+    return `<polygon points="${pts}" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="0.9"/>`;
+  }).join('');
+
+  const spokes = axes.map((ax, i) => {
+    const a = -Math.PI / 2 + (2 * Math.PI * i) / n;
+    const x2 = cx + r * Math.cos(a);
+    const y2 = cy + r * Math.sin(a);
+    const lx = cx + (r + 18) * Math.cos(a);
+    const ly = cy + (r + 18) * Math.sin(a);
+    return `
+      <line x1="${cx}" y1="${cy}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="rgba(255,255,255,0.07)" stroke-width="0.9"/>
+      <text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" fill="#71717a" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8" font-weight="600" letter-spacing="0.6" text-anchor="middle" dominant-baseline="middle">${ax.label}</text>
+    `;
+  }).join('');
+
+  const coords = axes.map((ax, i) => {
+    const v = Math.max(0.08, Number(vector?.[ax.key]?.value || 0));
+    const a = -Math.PI / 2 + (2 * Math.PI * i) / n;
+    return [cx + r * v * Math.cos(a), cy + r * v * Math.sin(a)];
+  });
+
+  const polyPts = coords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+  const dots = coords.map(([x, y]) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.5" fill="${accentColor}"/>`).join('');
+
+  return `
+    <g>
+      <rect x="742" y="216" width="208" height="206" rx="16" fill="#09090b" stroke="rgba(255,255,255,0.10)" stroke-width="1"/>
+      <text x="846" y="238" fill="#71717a" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" font-weight="600" letter-spacing="1.4" text-anchor="middle">TRUST TOPOLOGY</text>
+      ${rings}
+      ${spokes}
+      <polygon points="${polyPts}" fill="${accentColor}" fill-opacity="0.16" stroke="${accentColor}" stroke-width="1.6"/>
+      ${dots}
+    </g>
+  `;
 }
 
 function generateCryptographicProofStrip(entity, merkleRoot, pqcShortRoot, keyId) {
@@ -283,8 +323,8 @@ function generateCryptographicProofStrip(entity, merkleRoot, pqcShortRoot, keyId
   const pqHex = String(pqcShortRoot || '0'.repeat(16)).slice(0, 16).toUpperCase();
   const kid = String(keyId || 'TK1-UNBOUND').toUpperCase();
   return {
-    line1: `${subjectDid} | KEY:${kid}`,
-    line2: `MERKLE:${rootHex} | FIPS204-MLDSA65:${pqHex}`,
+    line1: `${subjectDid}  ·  KEY ${kid}`,
+    line2: `MERKLE ${rootHex}  ·  FIPS-204 ML-DSA-65 ${pqHex}`,
   };
 }
 
@@ -298,8 +338,11 @@ export async function renderProofPackSvg({
   embeddedAvatarDataUri = null,
 }) {
   const tier = COSMETIC_TIERS[entity.cosmeticTier] || COSMETIC_TIERS.standard;
-  const label = entity.username ? `@${entity.username}` : (entity.displayName || `ID:${entity.telegramId}`);
-  const stateLabel = `CONTINUITY: ${String(entity.continuityState || 'CONTINUOUS').toUpperCase()}`;
+  const accent = tier.key === 'standard' ? '#e4e4e7' : tier.accent;
+  const border = tier.key === 'standard' ? 'rgba(255,255,255,0.14)' : tier.border;
+
+  const label = entity.username ? `@${entity.username}` : (entity.displayName || `ID ${entity.telegramId}`);
+  const continuityRaw = String(entity.continuityState || 'CONTINUOUS').toUpperCase();
 
   const idVal = ((vector?.identity?.value ?? 0) * 100).toFixed(0);
   const creation = ((vector?.creationScore ?? 0) * 100).toFixed(0);
@@ -310,7 +353,6 @@ export async function renderProofPackSvg({
   const safeLabel = xmlEsc(label);
   const fame = (entity.famePoints || 0).toLocaleString();
   const level = calculateUserLevel(entity.famePoints);
-  const shortRoot = String(merkleRoot || '').slice(0, 26);
   const routing = computeEconomicRouting({ entity, vector });
   const routingDisplay = `${routing.commissionPermille}‰ ${String(routing.routingTier || 'escrow').toUpperCase()}`;
 
@@ -323,94 +365,42 @@ export async function renderProofPackSvg({
   });
 
   const verifyUrl = `https://t.me/${botUsername}?start=verify_${entity.telegramId}`;
-  const qr = generateQrSvgPath(verifyUrl, 126);
+  const qr = generateQrSvgPath(verifyUrl, 108);
   const mrz = generateCryptographicProofStrip(entity, merkleRoot, pqc.pqcShortRoot, keySet.keyId);
 
-  const defaultBadges = ['FIPS 204 ML-DSA-65', 'ED25519 + SD-JWT VC 2.0'];
+  const defaultBadges = ['ED25519 + ML-DSA-65', 'W3C VC 2.0 · SD-JWT'];
   const activeBadges = verifiedBadges.length > 0 ? verifiedBadges : defaultBadges;
 
-  const badgeChips = activeBadges.slice(0, 3).map((b, idx) => `
-    <g transform="translate(${44 + idx * 224}, 394)">
-      <rect width="214" height="32" rx="7" fill="#000000" stroke="${tier.border}" stroke-width="1.2"/>
-      <circle cx="16" cy="16" r="4.5" fill="#10b981"/>
-      <text x="30" y="20" fill="${tier.accent}" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.6">${xmlEscUpper(String(b).slice(0, 24))}</text>
+  const badgePills = activeBadges.slice(0, 3).map((b, idx) => `
+    <g transform="translate(${50 + idx * 226}, 442)">
+      <rect width="214" height="30" rx="8" fill="#09090b" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+      <circle cx="15" cy="15" r="3.5" fill="#10b981"/>
+      <text x="28" y="19" fill="#d4d4d8" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif" font-size="10.5" font-weight="600" letter-spacing="0.4">${xmlEscUpper(String(b).slice(0, 23))}</text>
     </g>
   `).join('');
 
-  const chipSvg = `
-    <g transform="translate(44, 136)">
-      <rect width="66" height="52" rx="8" fill="url(#chipGrad)" stroke="#d97706" stroke-width="1.2"/>
-      <line x1="0" y1="26" x2="66" y2="26" stroke="#92400e" stroke-width="1.2"/>
-      <line x1="22" y1="0" x2="22" y2="52" stroke="#92400e" stroke-width="1.2"/>
-      <line x1="44" y1="0" x2="44" y2="52" stroke="#92400e" stroke-width="1.2"/>
-      <circle cx="33" cy="26" r="8" fill="none" stroke="#92400e" stroke-width="1.2"/>
-    </g>`;
-
-  const initial = xmlEscUpper((entity.displayName || entity.username || 'U').slice(0, 1));
+  const initial = xmlEscUpper((entity.displayName || entity.username || 'U').replace(/^@/, '').slice(0, 1));
   const avatarVisual = embeddedAvatarDataUri
-    ? `<image href="${embeddedAvatarDataUri}" x="134" y="118" width="86" height="86" clip-path="url(#avatarClip)" preserveAspectRatio="xMidYMid slice"/>`
-    : `<rect x="134" y="118" width="86" height="86" rx="43" fill="#141416"/><text x="177" y="172" fill="#ffffff" font-family="-apple-system, sans-serif" font-size="34" font-weight="800" text-anchor="middle">${initial}</text>`;
+    ? `<image href="${embeddedAvatarDataUri}" x="50" y="96" width="84" height="84" clip-path="url(#avatarClip)" preserveAspectRatio="xMidYMid slice"/>`
+    : `<rect x="50" y="96" width="84" height="84" rx="42" fill="#18181b"/><text x="92" y="149" fill="#f4f4f5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="32" font-weight="700" text-anchor="middle">${initial}</text>`;
 
-  const qSpotSvg = renderQuantumSpotHologram(708, 152, 34, tier.accent, pqc.pqcShortRoot);
-
-  let crownSvg = '';
-  if (tier.key === 'singularity') {
-    crownSvg = `
-      <g transform="translate(420, 20)">
-        <circle cx="16" cy="16" r="14" fill="none" stroke="#f59e0b" stroke-width="1.6" stroke-dasharray="3,2"/>
-        <circle cx="16" cy="16" r="6" fill="#ef4444"/>
-        <polygon points="16,3 18,11 26,13 20,18 21,26 16,21 11,26 12,18 6,13 14,11" fill="#ffffff"/>
-      </g>`;
-  } else if (tier.key === 'hyperion') {
-    crownSvg = `
-      <g transform="translate(426, 22)">
-        <polygon points="16,2 22,12 32,3 26,19 6,19 0,3 10,12" fill="#ea580c" stroke="#fde047" stroke-width="1.2"/>
-        <circle cx="16" cy="2" r="2" fill="#fde047"/>
-      </g>`;
-  } else if (tier.key === 'mythic') {
-    crownSvg = `
-      <g transform="translate(432, 22)">
-        <polygon points="14,3 18,12 28,4 24,18 4,18 0,4 10,12" fill="#f43f5e" stroke="#ffffff" stroke-width="1.2"/>
-      </g>`;
-  } else if (tier.key === 'monarch') {
-    crownSvg = `
-      <g transform="translate(434, 24)">
-        <path d="M12 2L16 10L24 4L20 16H4L0 4L8 10Z" fill="#10b981" stroke="#fbbf24" stroke-width="1.2"/>
-      </g>`;
-  } else if (tier.key !== 'standard') {
-    crownSvg = `
-      <g transform="translate(438, 26)">
-        <path d="M10 2L13 8L19 3L16 13H3L0 3L6 8Z" fill="${tier.accent}" stroke="${tier.border}" stroke-width="1"/>
-      </g>`;
-  }
+  const radarSvg = renderCardRadarGeometry(vector, accent);
 
   const rawSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="630" viewBox="0 0 1000 630">
   <defs>
-    <clipPath id="avatarClip"><circle cx="177" cy="161" r="43"/></clipPath>
-    <linearGradient id="cardBg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="${tier.bg}"/>
-      <stop offset="50%" stop-color="#050508"/>
-      <stop offset="100%" stop-color="#000000"/>
+    <clipPath id="avatarClip"><circle cx="92" cy="138" r="42"/></clipPath>
+    <linearGradient id="titaniumBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#121215"/>
+      <stop offset="55%" stop-color="#09090b"/>
+      <stop offset="100%" stop-color="#040405"/>
     </linearGradient>
-    <linearGradient id="borderGrad" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="${tier.border}"/>
-      <stop offset="50%" stop-color="${tier.accent}"/>
-      <stop offset="100%" stop-color="${tier.border}"/>
+    <linearGradient id="rimLight" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="${accent}" stop-opacity="0.65"/>
+      <stop offset="50%" stop-color="rgba(255,255,255,0.16)"/>
+      <stop offset="100%" stop-color="${border}"/>
     </linearGradient>
-    <linearGradient id="chipGrad" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#fde047"/>
-      <stop offset="50%" stop-color="#d97706"/>
-      <stop offset="100%" stop-color="#78350f"/>
-    </linearGradient>
-    <linearGradient id="foilGrad" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="${tier.accent}" stop-opacity="0.9"/>
-      <stop offset="25%" stop-color="#ffffff" stop-opacity="0.95"/>
-      <stop offset="50%" stop-color="${tier.border}" stop-opacity="0.9"/>
-      <stop offset="75%" stop-color="${tier.accent}" stop-opacity="0.9"/>
-      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.95"/>
-    </linearGradient>
-    <pattern id="hexLattice" width="28" height="28" patternUnits="userSpaceOnUse">
-      <path d="M14 0 L28 8 L28 24 L14 32 L0 24 L0 8 Z" fill="none" stroke="${tier.border}" stroke-width="0.35" opacity="0.22"/>
+    <pattern id="microDot" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="0.6" fill="rgba(255,255,255,0.06)"/>
     </pattern>
   </defs>
 
@@ -427,86 +417,76 @@ export async function renderProofPackSvg({
     </trustkey:credential>
   </metadata>
 
-  <rect width="1000" height="630" rx="32" fill="#000000" stroke="url(#borderGrad)" stroke-width="3"/>
-  <rect x="10" y="10" width="980" height="610" rx="24" fill="url(#cardBg)" stroke="${tier.border}" stroke-width="1.2"/>
-  <rect x="10" y="10" width="980" height="610" rx="24" fill="url(#hexLattice)"/>
+  <!-- Outer Titanium Chassis -->
+  <rect width="1000" height="630" rx="28" fill="#050507"/>
+  <rect x="1" y="1" width="998" height="628" rx="27" fill="url(#titaniumBg)" stroke="url(#rimLight)" stroke-width="1.5"/>
+  <rect x="1" y="1" width="998" height="628" rx="27" fill="url(#microDot)"/>
 
-  ${renderGuillocheWaves(1000, 630, tier.accent)}
+  <!-- Top Editorial Header -->
+  <text x="50" y="52" fill="#a1a1aa" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="11.5" font-weight="700" letter-spacing="3.2">TRUSTKEY  ·  SOVEREIGN DIGITAL PASSPORT</text>
+  <text x="50" y="70" fill="#52525b" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" letter-spacing="1.4">W3C VC 2.0  ·  SD-JWT  ·  HYBRID ED25519 + NIST FIPS 204 ML-DSA-65</text>
 
-  <rect x="12" y="32" width="9" height="566" rx="4.5" fill="url(#foilGrad)"/>
+  <!-- Continuity Status Pill -->
+  <rect x="752" y="36" width="198" height="30" rx="15" fill="#09090b" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+  <circle cx="770" cy="51" r="4" fill="#10b981"/>
+  <text x="783" y="55" fill="#e4e4e7" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" font-weight="600" letter-spacing="0.8">${continuityRaw}</text>
 
-  <text x="44" y="38" fill="${tier.accent}" font-family="ui-monospace, Menlo, monospace" font-size="9" letter-spacing="3" opacity="0.85">
-    W3C VC 2.0 · SD-JWT · HYBRID ED25519 + FIPS 204 ML-DSA-65 SIGNED CREDENTIAL
-  </text>
-
-  <text x="44" y="74" fill="${tier.accent}" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="13" font-weight="800" letter-spacing="3">TRUSTKEY PROTOCOL · ${xmlEscUpper(tier.title)} · LEVEL ${level}</text>
-  ${crownSvg}
-
-  <rect x="764" y="52" width="192" height="32" rx="16" fill="#000000" stroke="${tier.border}" stroke-width="1.5"/>
-  <circle cx="784" cy="68" r="4.5" fill="#10b981"/>
-  <text x="796" y="72" fill="#f4f4f5" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.6">${stateLabel}</text>
-
-  ${chipSvg}
-  <circle cx="177" cy="161" r="49" fill="none" stroke="${tier.accent}" stroke-width="2" stroke-dasharray="5,3"/>
+  <!-- Subject Identity Block -->
+  <circle cx="92" cy="138" r="46" fill="none" stroke="${accent}" stroke-width="1.5" opacity="0.85"/>
   ${avatarVisual}
 
-  <g transform="translate(244, 126)">
-    ${entity.customTitle ? `
-      <rect x="0" y="-8" width="${Math.min(420, entity.customTitle.length * 10 + 26)}" height="24" rx="6" fill="#181308" stroke="#d97706" stroke-width="1"/>
-      <text x="10" y="8" fill="#fbbf24" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="10.5" font-weight="800" letter-spacing="1">⚡ ${xmlEscUpper(entity.customTitle)}</text>
-    ` : ''}
-    <text x="0" y="${entity.customTitle ? 40 : 28}" fill="#ffffff" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="34" font-weight="800" letter-spacing="-0.8">${safeLabel}</text>
-    <text x="0" y="${entity.customTitle ? 66 : 54}" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="12">did:telegram:${xmlEsc(entity.entityType)}:${entity.telegramId} · ${fame} FAME PTS</text>
+  <g transform="translate(158, 108)">
+    <text x="0" y="0" fill="${accent}" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="700" letter-spacing="1.8">${xmlEscUpper(entity.customTitle || tier.title)}  ·  LEVEL ${level}</text>
+    <text x="0" y="34" fill="#ffffff" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="34" font-weight="700" letter-spacing="-0.8">${safeLabel}</text>
+    <text x="0" y="58" fill="#71717a" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5">did:telegram:${xmlEsc(entity.entityType)}:${entity.telegramId}  ·  ${fame} FAME</text>
   </g>
 
-  ${qSpotSvg}
-
-  <g transform="translate(790, 108)">
-    <rect x="-8" y="-8" width="158" height="158" rx="14" fill="#ffffff" stroke="${tier.accent}" stroke-width="2.5"/>
-    <g transform="translate(8, 8)">
-      <path d="${qr.svgPath}" fill="#000000"/>
-    </g>
-    <text x="71" y="170" fill="#d4d4d8" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="10" font-weight="800" letter-spacing="1.2" text-anchor="middle">SCAN TO VERIFY</text>
+  <!-- Minimalist QR Verification Plate -->
+  <g transform="translate(826, 86)">
+    <rect x="-8" y="-8" width="124" height="124" rx="14" fill="#ffffff"/>
+    <path d="${qr.svgPath}" fill="#09090b"/>
   </g>
 
-  <g transform="translate(44, 224)">
-    <rect width="684" height="156" rx="12" fill="#000000" stroke="${tier.border}" stroke-width="1.2"/>
-    <line x1="0" y1="78" x2="684" y2="78" stroke="${tier.border}" stroke-width="0.8" opacity="0.6"/>
-    <line x1="228" y1="0" x2="228" y2="156" stroke="${tier.border}" stroke-width="0.8" opacity="0.6"/>
-    <line x1="456" y1="0" x2="456" y2="156" stroke="${tier.border}" stroke-width="0.8" opacity="0.6"/>
+  <!-- 6-Cell Precision Telemetry Grid -->
+  <g transform="translate(50, 216)">
+    <rect width="672" height="206" rx="16" fill="#09090b" stroke="rgba(255,255,255,0.10)" stroke-width="1"/>
+    <line x1="0" y1="103" x2="672" y2="103" stroke="rgba(255,255,255,0.07)" stroke-width="1"/>
+    <line x1="224" y1="0" x2="224" y2="206" stroke="rgba(255,255,255,0.07)" stroke-width="1"/>
+    <line x1="448" y1="0" x2="448" y2="206" stroke="rgba(255,255,255,0.07)" stroke-width="1"/>
 
-    <text x="20" y="28" fill="#71717a" font-family="-apple-system, sans-serif" font-size="10" font-weight="700" letter-spacing="1.2">IDENTITY ROOT</text>
-    <text x="20" y="60" fill="#ffffff" font-family="-apple-system, 'SF Pro Display', sans-serif" font-size="26" font-weight="800">${idVal}%</text>
-    <text x="130" y="60" fill="#10b981" font-family="ui-monospace, monospace" font-size="11" font-weight="700">Ed25519</text>
+    <!-- Row 1 -->
+    <text x="24" y="34" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="9.5" font-weight="600" letter-spacing="1.2">IDENTITY ANCHOR</text>
+    <text x="24" y="74" fill="#ffffff" font-family="-apple-system, 'SF Pro Display', sans-serif" font-size="30" font-weight="700">${idVal}%</text>
+    <text x="122" y="74" fill="#10b981" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="600">Ed25519</text>
 
-    <text x="20" y="106" fill="#71717a" font-family="-apple-system, sans-serif" font-size="10" font-weight="700" letter-spacing="1.2">SOVEREIGN VOUCHES</text>
-    <text x="20" y="138" fill="#ffffff" font-family="-apple-system, 'SF Pro Display', sans-serif" font-size="26" font-weight="800">${vouchVal}%</text>
+    <text x="248" y="34" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="9.5" font-weight="600" letter-spacing="1.2">VERIFIED WORK</text>
+    <text x="248" y="74" fill="#ffffff" font-family="-apple-system, 'SF Pro Display', sans-serif" font-size="30" font-weight="700">${creation}%</text>
+    <text x="346" y="74" fill="${accent}" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="600">DAG</text>
 
-    <text x="248" y="28" fill="#71717a" font-family="-apple-system, sans-serif" font-size="10" font-weight="700" letter-spacing="1.2">VERIFIED ARTIFACTS</text>
-    <text x="248" y="60" fill="#ffffff" font-family="-apple-system, 'SF Pro Display', sans-serif" font-size="26" font-weight="800">${creation}%</text>
-    <text x="360" y="60" fill="${tier.accent}" font-family="ui-monospace, monospace" font-size="11" font-weight="700">DAG Valid</text>
+    <text x="472" y="34" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="9.5" font-weight="600" letter-spacing="1.2">BEHAVIORAL XAI</text>
+    <text x="472" y="74" fill="#ffffff" font-family="-apple-system, 'SF Pro Display', sans-serif" font-size="30" font-weight="700">${behVal}%</text>
+    <text x="570" y="74" fill="#10b981" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="600">Welford</text>
 
-    <text x="248" y="106" fill="#71717a" font-family="-apple-system, sans-serif" font-size="10" font-weight="700" letter-spacing="1.2">SYBIL RESISTANCE</text>
-    <text x="248" y="138" fill="#ffffff" font-family="-apple-system, 'SF Pro Display', sans-serif" font-size="26" font-weight="800">${sybilVal}%</text>
+    <!-- Row 2 -->
+    <text x="24" y="137" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="9.5" font-weight="600" letter-spacing="1.2">SOVEREIGN VOUCHES</text>
+    <text x="24" y="177" fill="#ffffff" font-family="-apple-system, 'SF Pro Display', sans-serif" font-size="30" font-weight="700">${vouchVal}%</text>
 
-    <text x="476" y="28" fill="#71717a" font-family="-apple-system, sans-serif" font-size="10" font-weight="700" letter-spacing="1.2">BEHAVIORAL XAI</text>
-    <text x="476" y="60" fill="#ffffff" font-family="-apple-system, 'SF Pro Display', sans-serif" font-size="26" font-weight="800">${behVal}%</text>
-    <text x="590" y="60" fill="#10b981" font-family="ui-monospace, monospace" font-size="11" font-weight="700">Continuous</text>
+    <text x="248" y="137" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="9.5" font-weight="600" letter-spacing="1.2">SYBIL SAFETY</text>
+    <text x="248" y="177" fill="#ffffff" font-family="-apple-system, 'SF Pro Display', sans-serif" font-size="30" font-weight="700">${sybilVal}%</text>
 
-    <text x="476" y="106" fill="#71717a" font-family="-apple-system, sans-serif" font-size="10" font-weight="700" letter-spacing="1.2">ECONOMIC ROUTING</text>
-    <text x="476" y="138" fill="${tier.accent}" font-family="ui-monospace, monospace" font-size="18" font-weight="800">${xmlEsc(routingDisplay)}</text>
+    <text x="472" y="137" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="9.5" font-weight="600" letter-spacing="1.2">ECONOMIC ROUTING</text>
+    <text x="472" y="176" fill="${accent}" font-family="ui-monospace, Menlo, monospace" font-size="18" font-weight="700">${xmlEsc(routingDisplay)}</text>
   </g>
 
-  ${badgeChips}
+  ${radarSvg}
+  ${badgePills}
 
-  <g transform="translate(44, 442)">
-    <rect width="912" height="152" rx="12" fill="#000000" stroke="${tier.border}" stroke-width="1.2"/>
-    <text x="24" y="28" fill="${tier.accent}" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="700">MERKLE: ${shortRoot}… · ${pqc.standard}: ${pqc.pqcShortRoot}</text>
-    <text x="24" y="46" fill="#10b981" font-family="ui-monospace, Menlo, monospace" font-size="9.5">ISSUER KEY: ${xmlEsc(keySet.keyId)} · SIGNED WITH ED25519 + FIPS 204 ML-DSA-65</text>
-
-    <rect x="20" y="58" width="872" height="78" rx="6" fill="#050507" stroke="${tier.border}" stroke-width="0.8"/>
-    <text x="36" y="90" fill="#a1a1aa" font-family="ui-monospace, 'Courier New', monospace" font-size="13.5" letter-spacing="1.6">${xmlEsc(mrz.line1)}</text>
-    <text x="36" y="120" fill="#a1a1aa" font-family="ui-monospace, 'Courier New', monospace" font-size="13.5" letter-spacing="1.6">${xmlEsc(mrz.line2)}</text>
+  <!-- Bottom Cryptographic Signature Strip -->
+  <g transform="translate(50, 492)">
+    <rect width="900" height="96" rx="14" fill="#09090b" stroke="rgba(255,255,255,0.10)" stroke-width="1"/>
+    <text x="24" y="34" fill="#e4e4e7" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5" font-weight="600" letter-spacing="1.2">${xmlEsc(mrz.line1)}</text>
+    <line x1="24" y1="48" x2="876" y2="48" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
+    <text x="24" y="72" fill="#a1a1aa" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5" letter-spacing="1.2">${xmlEsc(mrz.line2)}</text>
   </g>
 </svg>`;
 
