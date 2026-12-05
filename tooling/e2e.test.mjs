@@ -549,3 +549,22 @@ test('E2E: DID Document matches active hybrid keypair and SD-JWT selective discl
   assert.equal(verified.disclosedClaims.famePoints, fulfilled.famePoints);
   assert.equal(verified.disclosedClaims.identityScore, undefined);
 });
+
+test('E2E: Standalone enterprise verifier verifies SD-JWT offline against did.json', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { verifyOfflineSdJwt } = await import('./verify-credential.mjs');
+  const { issueVerifiableCredential, buildSelectivePresentation } = await import('../tgcloud/lib/vc.js');
+
+  const didDoc = JSON.parse(await readFile(new URL('../dist/did.json', import.meta.url), 'utf8'));
+  const vc = await issueVerifiableCredential({
+    entity: { id: 1, telegramId: 193723111, entityType: 'user', username: 'kian_builder', continuityState: 'continuous', famePoints: 5000 },
+    vector: { identity: { value: 0.95 }, creationScore: 0.85, behavioral: { value: 0.96 }, provenance: { value: 0.8 }, vouch: { value: 0.7 }, economic: { value: 0.6 }, sybil: { value: 0.92 }, sybilRisk: 0.08 },
+    evidenceItems: [{ nodeId: 1, anchorType: 'domain', proofHash: 'domain_hash_01' }],
+  });
+
+  const pres = buildSelectivePresentation(vc.sdJwt, ['predicate:creation_gte_0_5']);
+  const offlineRes = await verifyOfflineSdJwt(pres, didDoc);
+  assert.equal(offlineRes.verified, true);
+  assert.equal(offlineRes.algorithm, 'Ed25519+ML-DSA-65');
+  assert.equal(offlineRes.disclosedClaims['predicate:creation_gte_0_5'], true);
+});
