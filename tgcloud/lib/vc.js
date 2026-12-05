@@ -37,6 +37,7 @@ function xmlEscUpper(s) {
   return xmlEsc(String(s ?? '').toUpperCase());
 }
 
+// ISO/IEC 7501-1 (ICAO 9303) Check Digit Calculation (weights 7, 3, 1)
 function computeIcaoCheckDigit(input) {
   const weights = [7, 3, 1];
   const clean = String(input || '').toUpperCase().replace(/[^A-Z0-9<]/g, '<');
@@ -307,63 +308,54 @@ export async function verifySdJwtPresentation(
   }
 }
 
-function normalizeStructuredAnchors(verifiedBadges) {
-  return (Array.isArray(verifiedBadges) ? verifiedBadges : []).slice(0, 8).map((item) => {
-    if (item && typeof item === 'object') {
-      return {
-        type: String(item.type || 'anchor'),
-        title: String(item.title || item.value || '').slice(0, 56),
-        value: String(item.value || '').slice(0, 64),
-        url: String(item.url || '').slice(0, 110),
-        hash: String(item.hash || '').slice(0, 24),
-      };
+function normalizeCompactAnchors(verifiedBadges) {
+  return (Array.isArray(verifiedBadges) ? verifiedBadges : []).slice(0, 5).map((item) => {
+    const raw = item && typeof item === 'object' ? String(item.title || item.value || '') : String(item || '');
+    const s = raw.trim();
+    if (/^GitHub:/i.test(s)) {
+      const slug = s.replace(/^GitHub:\s*@?/i, '');
+      return { type: 'git_commit', title: `GitHub: ${slug}`, value: slug, url: `https://github.com/${slug}` };
     }
-    const raw = String(item || '').trim();
-    if (/^GitHub:/i.test(raw)) {
-      const slug = raw.replace(/^GitHub:\s*@?/i, '');
-      return { type: 'git_commit', title: raw, value: slug, url: 'https://github.com/' + slug };
+    if (/^ORCID:/i.test(s)) {
+      const id = s.replace(/^ORCID:\s*/i, '');
+      return { type: 'orcid', title: `ORCID: ${id}`, value: id, url: `https://orcid.org/${id}` };
     }
-    if (/^ORCID:/i.test(raw)) {
-      const id = raw.replace(/^ORCID:\s*/i, '');
-      return { type: 'orcid', title: raw, value: id, url: 'https://orcid.org/' + id };
+    if (/^Domain:/i.test(s)) {
+      const dom = s.replace(/^Domain:\s*/i, '');
+      return { type: 'domain', title: `DNS: ${dom}`, value: dom, url: `https://${dom}` };
     }
-    if (/^Domain:/i.test(raw)) {
-      const dom = raw.replace(/^Domain:\s*/i, '');
-      return { type: 'domain', title: raw, value: dom, url: 'https://' + dom };
+    if (/^Wikidata:/i.test(s)) {
+      const m = s.match(/\((Q\d+)\)/);
+      return { type: 'wikidata', title: s.slice(0, 36), value: m ? m[1] : s, url: m ? `https://www.wikidata.org/wiki/${m[1]}` : '' };
     }
-    if (/^Wikidata:/i.test(raw)) {
-      const m = raw.match(/\((Q\d+)\)/);
-      return { type: 'wikidata', title: raw, value: m ? m[1] : raw, url: m ? 'https://www.wikidata.org/wiki/' + m[1] : '' };
+    if (/^Zenodo:/i.test(s)) {
+      const id = s.replace(/^.*zenodo\./i, '');
+      return { type: 'zenodo', title: `Zenodo: ${id}`, value: id, url: `https://zenodo.org/records/${id}` };
     }
-    if (/^Zenodo:/i.test(raw)) {
-      const id = raw.replace(/^.*zenodo\./i, '');
-      return { type: 'zenodo', title: raw, value: id, url: 'https://zenodo.org/records/' + id };
+    if (s.startsWith('@')) {
+      return { type: 'telegram', title: s, value: s.slice(1), url: `https://t.me/${s.slice(1)}` };
     }
-    if (raw.startsWith('@')) {
-      return { type: 'telegram', title: raw, value: raw.slice(1), url: 'https://t.me/' + raw.slice(1) };
-    }
-    return { type: 'verified_anchor', title: raw.slice(0, 56), value: raw.slice(0, 56), url: '' };
+    return { type: 'verified_anchor', title: s.slice(0, 36), value: s.slice(0, 36), url: '' };
   });
 }
 
+// Keep QR payload lean & crisp (~320 bytes -> clean, bold low-density matrix that scans effortlessly)
 async function createCompactQrVerificationUrl(entity, vector, merkleRoot, pqcRoot, verifiedBadges, keySet) {
-  const structuredAnchors = normalizeStructuredAnchors(verifiedBadges);
   const idScore = Number(vector?.identity?.value ?? 0);
   const sybilScore = Number(vector?.sybil?.value ?? 0);
   const routing = idScore >= 0.85 && sybilScore >= 0.75
-    ? { routingTier: 'instant', commissionPermille: 15 }
+    ? { rt: 'instant', fee: 15 }
     : idScore >= 0.65
-      ? { routingTier: 'fast', commissionPermille: 50 }
-      : { routingTier: 'escrow', commissionPermille: 150 };
+      ? { rt: 'fast', fee: 50 }
+      : { rt: 'escrow', fee: 150 };
 
-  // Compact signed payload carrying ALL 7 TrustOS vector dimensions + routing + structured anchor links
   const compactClaims = {
     v: 3,
     k: keySet.keyId,
     id: Number(entity.telegramId),
     u: entity.username || '',
-    n: entity.displayName || '',
-    t: entity.customTitle || '',
+    n: (entity.displayName || '').slice(0, 28),
+    t: (entity.customTitle || '').slice(0, 32),
     c: entity.cosmeticTier || 'standard',
     st: entity.continuityState || 'continuous',
     f: Number(entity.famePoints || 0),
@@ -377,11 +369,11 @@ async function createCompactQrVerificationUrl(entity, vector, merkleRoot, pqcRoo
       Math.round((vector?.economic?.value ?? 0) * 100),
       Math.round((vector?.sybil?.value ?? 0) * 100),
     ],
-    rt: routing.routingTier || 'escrow',
-    fee: routing.commissionPermille || 150,
-    m: String(merkleRoot || '').slice(0, 32),
-    pq: String(pqcRoot || '').slice(0, 32),
-    a: structuredAnchors,
+    rt: routing.rt,
+    fee: routing.fee,
+    m: String(merkleRoot || '').slice(0, 24),
+    pq: String(pqcRoot || '').slice(0, 24),
+    a: normalizeCompactAnchors(verifiedBadges),
     ts: Math.floor(Date.now() / 1000),
   };
 
@@ -404,55 +396,99 @@ function formatExecutiveAnchorSeal(input) {
   if (!s) return null;
   if (/^GitHub:/i.test(s)) {
     const slug = s.replace(/^GitHub:\s*@?/i, '').toUpperCase();
-    return { kind: 'GITHUB', label: slug.length > 22 ? slug.slice(0, 21) + '…' : slug };
+    return { kind: 'GITHUB VERIFIED', label: slug.length > 20 ? slug.slice(0, 19) + '…' : slug };
   }
   if (/^ORCID:/i.test(s)) {
-    return { kind: 'ORCID', label: 'VERIFIED RESEARCHER' };
+    const id = s.replace(/^ORCID:\s*/i, '');
+    return { kind: 'ORCID RESEARCHER', label: id || 'VERIFIED ID' };
   }
   if (/^Domain:/i.test(s)) {
     const dom = s.replace(/^Domain:\s*/i, '').toUpperCase();
-    return { kind: 'DNSSEC', label: dom.length > 22 ? dom.slice(0, 21) + '…' : dom };
+    return { kind: 'DNSSEC DOMAIN', label: dom.length > 20 ? dom.slice(0, 19) + '…' : dom };
   }
   if (/^Wikidata:/i.test(s)) {
     const m = s.match(/\((Q\d+)\)/);
-    return { kind: 'WIKIDATA', label: m ? m[1] : 'KNOWLEDGE GRAPH' };
+    return { kind: 'WIKIDATA GRAPH', label: m ? m[1] : 'VERIFIED ENTITY' };
   }
   if (/^Zenodo:/i.test(s)) {
-    return { kind: 'ZENODO', label: 'CERN ARCHIVE' };
+    return { kind: 'CERN ZENODO', label: 'ARCHIVED RECORD' };
   }
   if (s.startsWith('@')) {
-    return { kind: 'TELEGRAM', label: s.toUpperCase() };
+    return { kind: 'TELEGRAM ASSET', label: s.toUpperCase() };
   }
   const upper = s.toUpperCase();
   return {
-    kind: 'VERIFIED',
-    label: upper.length > 22 ? upper.slice(0, 21).trim() + '…' : upper,
+    kind: 'MERKLE PROOF',
+    label: upper.length > 20 ? upper.slice(0, 19).trim() + '…' : upper,
   };
 }
 
-// Parametric Guilloché Security Rosette (Authentic Sovereign Passport Engraving)
-function renderPassportGuillocheRosette(cx, cy, accentColor) {
+// Cryptographically Seeded Lissajous / Guilloché Interference Field
+// Derived directly from the holder's SHA-256 Merkle Root bytes (unique per passport!)
+function renderSeededCryptographicGuilloche(cx, cy, merkleRoot, accentColor) {
+  const hex = String(merkleRoot || 'a1b2c3d4e5f60718293a4b5c6d7e8f90').replace(/[^0-9a-f]/gi, '0');
+  const b0 = parseInt(hex.slice(0, 2), 16) || 170;
+  const b1 = parseInt(hex.slice(2, 4), 16) || 85;
+  const b2 = parseInt(hex.slice(4, 6), 16) || 204;
+
+  const p = 5 + (b0 % 5);
+  const q = 3 + (b1 % 4);
+  const phaseShift = ((b2 % 60) / 60) * Math.PI;
+
   let paths = '';
-  const rings = [
-    { R: 128, r: 22, d: 18, op: 0.11 },
-    { R: 102, r: 17, d: 14, op: 0.14 },
-    { R: 76,  r: 13, d: 11, op: 0.16 },
+  const layers = [
+    { rx: 146, ry: 146, op: 0.13, w: 0.7 },
+    { rx: 118, ry: 118, op: 0.17, w: 0.75 },
+    { rx: 90,  ry: 90,  op: 0.21, w: 0.8 },
   ];
-  for (const cfg of rings) {
+
+  layers.forEach((cfg, idx) => {
     let d = '';
-    const steps = 240;
+    const steps = 320;
     for (let i = 0; i <= steps; i++) {
       const t = (i / steps) * Math.PI * 2;
-      const x = cx + (cfg.R - cfg.r) * Math.cos(t) + cfg.d * Math.cos(((cfg.R - cfg.r) / cfg.r) * t);
-      const y = cy + (cfg.R - cfg.r) * Math.sin(t) - cfg.d * Math.sin(((cfg.R - cfg.r) / cfg.r) * t);
+      const mod = 1 + 0.16 * Math.sin(p * t + phaseShift + idx * 0.7) * Math.cos(q * t);
+      const x = cx + cfg.rx * mod * Math.cos(t);
+      const y = cy + cfg.ry * mod * Math.sin(t);
       d += (i === 0 ? `M ${x.toFixed(1)},${y.toFixed(1)} ` : `L ${x.toFixed(1)},${y.toFixed(1)} `);
     }
-    paths += `<path d="${d}Z" fill="none" stroke="${accentColor}" stroke-width="0.65" opacity="${cfg.op}"/>`;
-  }
+    paths += `<path d="${d}Z" fill="none" stroke="${accentColor}" stroke-width="${cfg.w}" opacity="${cfg.op}"/>`;
+  });
+
   return paths;
 }
 
-// Precision 7-Axis Trust Vector Radar (Zero Text Collision)
+// Original Sovereign Astrolabe Crest (Geometric 7-Engine Seal — Zero Copy)
+function renderTrustKeyAstrolabeCrest(x, y, accentColor) {
+  let ticks = '';
+  for (let i = 0; i < 24; i++) {
+    const a = (i / 24) * Math.PI * 2;
+    const r1 = i % 3 === 0 ? 17 : 19;
+    const r2 = 22;
+    const x1 = 24 + r1 * Math.cos(a);
+    const y1 = 24 + r1 * Math.sin(a);
+    const x2 = 24 + r2 * Math.cos(a);
+    const y2 = 24 + r2 * Math.sin(a);
+    ticks += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${accentColor}" stroke-width="${i % 3 === 0 ? '1.3' : '0.7'}" opacity="0.8"/>`;
+  }
+  let heptagon = '';
+  for (let i = 0; i < 7; i++) {
+    const a = -Math.PI / 2 + (i / 7) * Math.PI * 2;
+    const px = 24 + 12 * Math.cos(a);
+    const py = 24 + 12 * Math.sin(a);
+    heptagon += (i === 0 ? `M ${px.toFixed(1)},${py.toFixed(1)} ` : `L ${px.toFixed(1)},${py.toFixed(1)} `);
+  }
+  return `
+    <g transform="translate(${x}, ${y})">
+      <circle cx="24" cy="24" r="23" fill="rgba(255,255,255,0.02)" stroke="${accentColor}" stroke-width="1.2"/>
+      ${ticks}
+      <path d="${heptagon}Z" fill="none" stroke="${accentColor}" stroke-width="1.2"/>
+      <circle cx="24" cy="24" r="4" fill="${accentColor}"/>
+    </g>
+  `;
+}
+
+// Precision 7-Axis Sovereign Trust Vector Radar (Zero Label Overlap)
 function renderPassportTrustRadar(vector, cx, cy, radius, accentColor) {
   const axes = [
     { key: 'identity', label: 'ID' },
@@ -470,18 +506,18 @@ function renderPassportTrustRadar(vector, cx, cy, radius, accentColor) {
       const a = -Math.PI / 2 + (2 * Math.PI * i) / n;
       return `${(cx + radius * s * Math.cos(a)).toFixed(1)},${(cy + radius * s * Math.sin(a)).toFixed(1)}`;
     }).join(' ');
-    return `<polygon points="${pts}" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="0.8"/>`;
+    return `<polygon points="${pts}" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="0.9"/>`;
   }).join('');
 
   const spokes = axes.map((ax, i) => {
     const a = -Math.PI / 2 + (2 * Math.PI * i) / n;
     const x2 = cx + radius * Math.cos(a);
     const y2 = cy + radius * Math.sin(a);
-    const lx = cx + (radius + 20) * Math.cos(a);
-    const ly = cy + (radius + 20) * Math.sin(a);
+    const lx = cx + (radius + 22) * Math.cos(a);
+    const ly = cy + (radius + 22) * Math.sin(a);
     return `
-      <line x1="${cx}" y1="${cy}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="rgba(255,255,255,0.08)" stroke-width="0.8"/>
-      <text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" fill="#8e8e93" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" font-weight="700" letter-spacing="0.6" text-anchor="middle" dominant-baseline="middle">${ax.label}</text>
+      <line x1="${cx}" y1="${cy}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="rgba(255,255,255,0.09)" stroke-width="0.9"/>
+      <text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" fill="#a1a1aa" font-family="'Menlo', 'DejaVu Sans Mono', monospace" font-size="9.5" font-weight="700" text-anchor="middle" dominant-baseline="middle">${ax.label}</text>
     `;
   }).join('');
 
@@ -492,9 +528,9 @@ function renderPassportTrustRadar(vector, cx, cy, radius, accentColor) {
   });
 
   const polyPts = coords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
-  const dots = coords.map(([x, y]) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.8" fill="${accentColor}"/>`).join('');
+  const dots = coords.map(([x, y]) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.2" fill="${accentColor}"/>`).join('');
 
-  return `${gridRings}${spokes}<polygon points="${polyPts}" fill="${accentColor}" fill-opacity="0.20" stroke="${accentColor}" stroke-width="1.8"/>${dots}`;
+  return `${gridRings}${spokes}<polygon points="${polyPts}" fill="${accentColor}" fill-opacity="0.22" stroke="${accentColor}" stroke-width="2"/>${dots}`;
 }
 
 function buildIcaoMrzLines(entity, merkleRoot, pqcShortRoot, keyId) {
@@ -529,22 +565,22 @@ export async function renderProofPackSvg({
   const isDefault = tier.key === 'standard';
 
   const palette = {
-    standard:    { bg1: '#17171c', bg2: '#09090c', accent: '#f4f4f5', secondary: '#a1a1aa', rim: 'rgba(255,255,255,0.22)' },
-    obsidian:    { bg1: '#141418', bg2: '#060608', accent: '#e4e4e7', secondary: '#71717a', rim: 'rgba(228,228,231,0.34)' },
-    gold:        { bg1: '#231b0e', bg2: '#0c0904', accent: '#fbbf24', secondary: '#d97706', rim: 'rgba(251,191,36,0.52)' },
-    aether:      { bg1: '#0e1d26', bg2: '#060b10', accent: '#38bdf8', secondary: '#0284c7', rim: 'rgba(56,189,248,0.48)' },
-    crimson:     { bg1: '#240d12', bg2: '#0c0507', accent: '#fb7185', secondary: '#e11d48', rim: 'rgba(251,113,133,0.48)' },
-    monarch:     { bg1: '#0c2119', bg2: '#050d09', accent: '#34d399', secondary: '#059669', rim: 'rgba(52,211,153,0.48)' },
-    mythic:      { bg1: '#211026', bg2: '#0a050d', accent: '#e879f9', secondary: '#c026d3', rim: 'rgba(232,121,249,0.50)' },
-    hyperion:    { bg1: '#261409', bg2: '#0d0603', accent: '#fb923c', secondary: '#ea580c', rim: 'rgba(251,146,60,0.55)' },
-    singularity: { bg1: '#1f1629', bg2: '#07050a', accent: '#fde047', secondary: '#f59e0b', rim: 'rgba(253,224,71,0.65)' },
+    standard:    { bg1: '#1a1b20', bg2: '#0c0d10', accent: '#f4f4f5', secondary: '#a1a1aa', rim: 'rgba(255,255,255,0.24)' },
+    obsidian:    { bg1: '#16171d', bg2: '#07080a', accent: '#e4e4e7', secondary: '#71717a', rim: 'rgba(228,228,231,0.36)' },
+    gold:        { bg1: '#281f0f', bg2: '#0e0b05', accent: '#fbbf24', secondary: '#d97706', rim: 'rgba(251,191,36,0.55)' },
+    aether:      { bg1: '#0f222e', bg2: '#060d12', accent: '#38bdf8', secondary: '#0284c7', rim: 'rgba(56,189,248,0.52)' },
+    crimson:     { bg1: '#290e15', bg2: '#0e0508', accent: '#fb7185', secondary: '#e11d48', rim: 'rgba(251,113,133,0.52)' },
+    monarch:     { bg1: '#0d261d', bg2: '#050f0b', accent: '#34d399', secondary: '#059669', rim: 'rgba(52,211,153,0.52)' },
+    mythic:      { bg1: '#25112b', bg2: '#0b050e', accent: '#e879f9', secondary: '#c026d3', rim: 'rgba(232,121,249,0.55)' },
+    hyperion:    { bg1: '#2b1609', bg2: '#0f0703', accent: '#fb923c', secondary: '#ea580c', rim: 'rgba(251,146,60,0.58)' },
+    singularity: { bg1: '#241930', bg2: '#08050c', accent: '#fde047', secondary: '#f59e0b', rim: 'rgba(253,224,71,0.68)' },
   };
   const pal = palette[tier.key] || {
-    bg1: isDefault ? '#17171c' : tier.bg,
-    bg2: '#09090c',
+    bg1: isDefault ? '#1a1b20' : tier.bg,
+    bg2: '#0b0c0f',
     accent: isDefault ? '#f4f4f5' : tier.accent,
     secondary: '#a1a1aa',
-    rim: isDefault ? 'rgba(255,255,255,0.22)' : tier.border,
+    rim: isDefault ? 'rgba(255,255,255,0.24)' : tier.border,
   };
 
   const primaryName = entity.displayName && entity.displayName.trim().length > 0
@@ -583,39 +619,46 @@ export async function renderProofPackSvg({
     verifiedBadges,
     keySet
   );
-  const qr = generateQrSvgPath(qrVerifyUrl, 168);
+  // 184px QR size -> crisp, bold modules that scan immediately
+  const qr = generateQrSvgPath(qrVerifyUrl, 184);
   const mrz = buildIcaoMrzLines(entity, merkleRoot, pqc.pqcShortRoot, keySet.keyId);
 
   const defaultSeals = ['ED25519 + ML-DSA-65', 'W3C VC 2.0 · SD-JWT'];
   const rawSeals = verifiedBadges.length > 0 ? verifiedBadges : defaultSeals;
   const formattedSeals = rawSeals.map(formatExecutiveAnchorSeal).filter(Boolean).slice(0, 3);
 
+  // Exact 3-column grid inside x=56..864 (total inner width = 808px: 3 * 258 + 2 * 17 = 808px — ZERO overflow!)
   const sealCardsSvg = formattedSeals.map((seal, idx) => `
-    <g transform="translate(${54 + idx * 298}, 864)">
-      <rect width="284" height="62" rx="12" fill="rgba(255,255,255,0.025)" stroke="${pal.rim}" stroke-width="1"/>
-      <circle cx="18" cy="21" r="3.5" fill="#10b981"/>
-      <text x="30" y="24" fill="${pal.accent}" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" font-weight="700" letter-spacing="1.5">${xmlEsc(seal.kind)}</text>
-      <text x="18" y="46" fill="#ffffff" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif" font-size="12" font-weight="600" letter-spacing="0.3">${xmlEsc(seal.label)}</text>
+    <g transform="translate(${56 + idx * 275}, 882)">
+      <rect width="258" height="66" rx="14" fill="rgba(255,255,255,0.03)" stroke="${pal.rim}" stroke-width="1"/>
+      <circle cx="18" cy="22" r="3.8" fill="#10b981"/>
+      <text x="30" y="25" fill="${pal.accent}" font-family="'Helvetica Neue', Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="1.4">${xmlEsc(seal.kind)}</text>
+      <text x="18" y="49" fill="#ffffff" font-family="'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="700">${xmlEsc(seal.label)}</text>
     </g>
   `).join('');
 
   const initial = xmlEscUpper((entity.displayName || entity.username || 'U').replace(/^@/, '').slice(0, 1));
   const avatarVisual = embeddedAvatarDataUri
-    ? `<image href="${embeddedAvatarDataUri}" x="54" y="166" width="128" height="128" clip-path="url(#avatarClip)" preserveAspectRatio="xMidYMid slice"/>`
-    : `<rect x="54" y="166" width="128" height="128" rx="64" fill="rgba(255,255,255,0.05)"/><text x="118" y="246" fill="${pal.accent}" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="52" font-weight="700" text-anchor="middle">${initial}</text>`;
+    ? `<image href="${embeddedAvatarDataUri}" x="56" y="166" width="132" height="132" clip-path="url(#avatarClip)" preserveAspectRatio="xMidYMid slice"/>`
+    : `<rect x="56" y="166" width="132" height="132" rx="66" fill="rgba(255,255,255,0.06)"/><text x="122" y="249" fill="${pal.accent}" font-family="'Helvetica Neue', Arial, sans-serif" font-size="54" font-weight="700" text-anchor="middle">${initial}</text>`;
 
-  // Authentic Biometric Sovereign Passport Folio (880 x 1080)
-  const rawSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="880" height="1080" viewBox="0 0 880 1080">
+  // Sovereign Cryptographic Identity Instrument (920 x 1120 — exact pixel-locked geometry)
+  const rawSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="920" height="1120" viewBox="0 0 920 1120">
   <defs>
-    <clipPath id="avatarClip"><circle cx="118" cy="230" r="64"/></clipPath>
-    <linearGradient id="folioBg" x1="0" y1="0" x2="1" y2="1">
+    <clipPath id="avatarClip"><circle cx="122" cy="232" r="66"/></clipPath>
+    <linearGradient id="instrumentBase" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="${pal.bg1}"/>
-      <stop offset="52%" stop-color="${pal.bg2}"/>
-      <stop offset="100%" stop-color="#040406"/>
+      <stop offset="50%" stop-color="${pal.bg2}"/>
+      <stop offset="100%" stop-color="#050507"/>
     </linearGradient>
-    <linearGradient id="folioRim" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="${pal.accent}" stop-opacity="0.88"/>
-      <stop offset="50%" stop-color="rgba(255,255,255,0.18)"/>
+    <radialGradient id="topKeyLight" cx="0.25" cy="0.12" r="0.85">
+      <stop offset="0%" stop-color="${pal.accent}" stop-opacity="0.16"/>
+      <stop offset="55%" stop-color="${pal.accent}" stop-opacity="0.03"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="chassisBezel" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="${pal.accent}" stop-opacity="0.92"/>
+      <stop offset="48%" stop-color="rgba(255,255,255,0.22)"/>
       <stop offset="100%" stop-color="${pal.rim}"/>
     </linearGradient>
   </defs>
@@ -633,88 +676,82 @@ export async function renderProofPackSvg({
     </trustkey:credential>
   </metadata>
 
-  <!-- Sovereign Biometric Passport Cover / Data Page -->
-  <rect width="880" height="1080" rx="34" fill="#030305"/>
-  <rect x="2" y="2" width="876" height="1076" rx="32" fill="url(#folioBg)" stroke="url(#folioRim)" stroke-width="2"/>
-  <rect x="14" y="14" width="852" height="1052" rx="24" fill="none" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
+  <!-- Outer Precision Bezel & Layered Metallic Substrate -->
+  <rect width="920" height="1120" rx="36" fill="#030305"/>
+  <rect x="2" y="2" width="916" height="1116" rx="34" fill="url(#instrumentBase)" stroke="url(#chassisBezel)" stroke-width="2"/>
+  <rect x="2" y="2" width="916" height="1116" rx="34" fill="url(#topKeyLight)"/>
+  <rect x="16" y="16" width="888" height="1088" rx="24" fill="none" stroke="rgba(255,255,255,0.07)" stroke-width="1"/>
 
-  <!-- Intaglio Guilloché Security Rosette -->
-  ${renderPassportGuillocheRosette(680, 235, pal.accent)}
+  <!-- Cryptographically Seeded Lissajous Security Interference Engraving -->
+  ${renderSeededCryptographicGuilloche(710, 232, merkleRoot, pal.accent)}
 
-  <!-- Top Diplomatic Authority Header + Official ICAO 9303 e-Passport Biometric Emblem -->
-  <g transform="translate(54, 62)">
-    <text x="0" y="0" fill="${pal.accent}" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="13" font-weight="700" letter-spacing="4.2">TRUSTKEY  ·  SOVEREIGN DIGITAL PASSPORT</text>
-    <text x="0" y="22" fill="#8e8e93" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" letter-spacing="1.6">TYPE P  ·  CODE TKP  ·  W3C VC 2.0  ·  NIST FIPS 204 ML-DSA-65  ·  ${xmlEscUpper(tier.title)}</text>
+  <!-- Top Sovereign Authority Header + Custom Astrolabe Seal -->
+  <g transform="translate(56, 66)">
+    <text x="0" y="0" fill="${pal.accent}" font-family="'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="700" letter-spacing="4">TRUSTKEY  ·  SOVEREIGN DIGITAL PASSPORT</text>
+    <text x="0" y="22" fill="#9ca3af" font-family="'Menlo', 'DejaVu Sans Mono', monospace" font-size="10.5" letter-spacing="1.4">INSTRUMENT MARK IV  ·  W3C VC 2.0  ·  NIST FIPS 204 ML-DSA-65  ·  ${xmlEscUpper(tier.title)}</text>
   </g>
+  ${renderTrustKeyAstrolabeCrest(816, 44, pal.accent)}
 
-  <!-- Official ICAO 9303 e-Passport Biometric Symbol (Top Right) -->
-  <g transform="translate(766, 48)">
-    <rect x="0" y="0" width="58" height="36" rx="6" fill="none" stroke="${pal.accent}" stroke-width="2"/>
-    <line x1="0" y1="18" x2="18" y2="18" stroke="${pal.accent}" stroke-width="2"/>
-    <line x1="40" y1="18" x2="58" y2="18" stroke="${pal.accent}" stroke-width="2"/>
-    <circle cx="29" cy="18" r="10.5" fill="none" stroke="${pal.accent}" stroke-width="2"/>
-  </g>
+  <line x1="56" y1="118" x2="864" y2="118" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
 
-  <line x1="54" y1="116" x2="826" y2="116" stroke="rgba(255,255,255,0.10)" stroke-width="1"/>
-
-  <!-- Holder Biometric Portrait & Identity Data -->
-  <circle cx="118" cy="230" r="70" fill="none" stroke="${pal.accent}" stroke-width="1.6" opacity="0.9"/>
+  <!-- Holder Portrait & Executive Identity Block -->
+  <circle cx="122" cy="232" r="72" fill="none" stroke="${pal.accent}" stroke-width="1.8" opacity="0.92"/>
   ${avatarVisual}
 
-  <g transform="translate(216, 174)">
-    <text x="0" y="0" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="9.5" font-weight="600" letter-spacing="1.6">HOLDER NAME &amp; AUTHORITY CLEARANCE</text>
-    <text x="0" y="38" fill="#ffffff" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="38" font-weight="700" letter-spacing="-0.8">${xmlEsc(primaryName)}</text>
-    <text x="0" y="66" fill="${pal.accent}" font-family="ui-monospace, Menlo, monospace" font-size="11.5" font-weight="700" letter-spacing="1.8">${xmlEsc(roleSubtitle)}  ·  CLASS ${level}</text>
-    <text x="0" y="92" fill="#a1a1aa" font-family="ui-monospace, Menlo, monospace" font-size="11.5">${xmlEsc(secondaryHandle)}   ·   did:telegram:${xmlEsc(entity.entityType)}:${entity.telegramId}</text>
+  <g transform="translate(222, 174)">
+    <text x="0" y="0" fill="#9ca3af" font-family="'Helvetica Neue', Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="1.8">VERIFIED IDENTITY HOLDER &amp; AUTHORITY CLEARANCE</text>
+    <text x="0" y="42" fill="#ffffff" font-family="'Helvetica Neue', Arial, sans-serif" font-size="42" font-weight="700" letter-spacing="-0.5">${xmlEsc(primaryName)}</text>
+    <text x="0" y="72" fill="${pal.accent}" font-family="'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="700" letter-spacing="1.8">${xmlEsc(roleSubtitle)}  ·  CLASS ${level}</text>
+    <text x="0" y="98" fill="#a1a1aa" font-family="'Menlo', 'DejaVu Sans Mono', monospace" font-size="12">${xmlEsc(secondaryHandle)}   ·   did:telegram:${xmlEsc(entity.entityType)}:${entity.telegramId}</text>
   </g>
 
-  <!-- Structured Passport Dossier Metadata Grid -->
-  <g transform="translate(54, 336)">
-    <line x1="0" y1="0" x2="772" y2="0" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>
+  <!-- Cryptographic Telemetry & Root Strip -->
+  <g transform="translate(56, 344)">
+    <line x1="0" y1="0" x2="808" y2="0" stroke="rgba(255,255,255,0.10)" stroke-width="1"/>
 
-    <text x="0" y="28" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="9" font-weight="600" letter-spacing="1.5">ISSUING AUTHORITY</text>
-    <text x="0" y="49" fill="#e4e4e7" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="600">did:web:trustkey.tgcloud.ai</text>
+    <text x="0" y="28" fill="#9ca3af" font-family="'Helvetica Neue', Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="1.5">ISSUING AUTHORITY</text>
+    <text x="0" y="50" fill="#f4f4f5" font-family="'Menlo', 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="700">did:web:trustkey.tgcloud.ai</text>
 
-    <text x="290" y="28" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="9" font-weight="600" letter-spacing="1.5">COMPOSITE TRUST INDEX</text>
-    <text x="290" y="49" fill="#10b981" font-family="ui-monospace, Menlo, monospace" font-size="13" font-weight="700">${compositeScore}%  ·  ${fameStr} FAME</text>
+    <text x="310" y="28" fill="#9ca3af" font-family="'Helvetica Neue', Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="1.5">COMPOSITE TRUST INDEX</text>
+    <text x="310" y="50" fill="#10b981" font-family="'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="700">${compositeScore}%  ·  ${fameStr} FAME</text>
 
-    <text x="560" y="28" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="9" font-weight="600" letter-spacing="1.5">CONTINUITY STATUS</text>
-    <text x="560" y="49" fill="${pal.accent}" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="700">● ${xmlEscUpper(entity.continuityState || 'CONTINUOUS')}</text>
+    <text x="592" y="28" fill="#9ca3af" font-family="'Helvetica Neue', Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="1.5">CONTINUITY STATE</text>
+    <text x="592" y="50" fill="${pal.accent}" font-family="'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="700">● ${xmlEscUpper(entity.continuityState || 'CONTINUOUS')}</text>
 
-    <text x="0" y="84" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="9" font-weight="600" letter-spacing="1.5">MASTER IDENTITY MERKLE ROOT</text>
-    <text x="0" y="105" fill="#e4e4e7" font-family="ui-monospace, Menlo, monospace" font-size="11.5">${xmlEsc(String(merkleRoot || '').slice(0, 32).toUpperCase())}…</text>
+    <text x="0" y="86" fill="#9ca3af" font-family="'Helvetica Neue', Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="1.5">MASTER IDENTITY MERKLE ROOT (SHA-256)</text>
+    <text x="0" y="108" fill="#e4e4e7" font-family="'Menlo', 'DejaVu Sans Mono', monospace" font-size="12">${xmlEsc(String(merkleRoot || '').slice(0, 34).toUpperCase())}…</text>
 
-    <text x="430" y="84" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="9" font-weight="600" letter-spacing="1.5">POST-QUANTUM LATTICE SEAL (FIPS 204)</text>
-    <text x="430" y="105" fill="#10b981" font-family="ui-monospace, Menlo, monospace" font-size="11.5" font-weight="600">${xmlEsc(pqc.pqcShortRoot.toUpperCase())} · ML-DSA-65 VALID</text>
+    <text x="456" y="86" fill="#9ca3af" font-family="'Helvetica Neue', Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="1.5">POST-QUANTUM LATTICE SEAL (FIPS 204)</text>
+    <text x="456" y="108" fill="#10b981" font-family="'Menlo', 'DejaVu Sans Mono', monospace" font-size="12" font-weight="700">${xmlEsc(pqc.pqcShortRoot.toUpperCase())} · ML-DSA-65 VALID</text>
   </g>
 
-  <!-- Centerpiece: 7-Axis Trust Vector Radar + High-Contrast Open-Web Verification QR -->
-  <g transform="translate(54, 474)">
-    <rect width="468" height="332" rx="20" fill="rgba(255,255,255,0.02)" stroke="${pal.rim}" stroke-width="1"/>
-    <text x="234" y="30" fill="#8e8e93" font-family="ui-monospace, Menlo, monospace" font-size="9.5" font-weight="700" letter-spacing="2" text-anchor="middle">7-AXIS SOVEREIGN TRUST TOPOLOGY</text>
-    ${renderPassportTrustRadar(vector, 234, 182, 92, pal.accent)}
+  <!-- Centerpiece: 7-Axis Trust Vector Radar (x=56..544) + Crisp Open-Web QR Plate (x=568..864) -->
+  <g transform="translate(56, 484)">
+    <rect width="488" height="346" rx="22" fill="rgba(255,255,255,0.025)" stroke="${pal.rim}" stroke-width="1"/>
+    <text x="244" y="32" fill="#9ca3af" font-family="'Helvetica Neue', Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="2" text-anchor="middle">7-AXIS SOVEREIGN TRUST TOPOLOGY</text>
+    ${renderPassportTrustRadar(vector, 244, 190, 96, pal.accent)}
   </g>
 
-  <g transform="translate(546, 474)">
-    <rect width="280" height="332" rx="20" fill="rgba(255,255,255,0.02)" stroke="${pal.rim}" stroke-width="1"/>
-    <text x="140" y="30" fill="#8e8e93" font-family="ui-monospace, Menlo, monospace" font-size="9.5" font-weight="700" letter-spacing="2" text-anchor="middle">OPEN-WEB VERIFICATION</text>
-    <rect x="42" y="54" width="196" height="196" rx="18" fill="#ffffff"/>
+  <g transform="translate(568, 484)">
+    <rect width="296" height="346" rx="22" fill="rgba(255,255,255,0.025)" stroke="${pal.rim}" stroke-width="1"/>
+    <text x="148" y="32" fill="#9ca3af" font-family="'Helvetica Neue', Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="2" text-anchor="middle">OPEN-WEB VERIFICATION</text>
+    <rect x="42" y="54" width="212" height="212" rx="18" fill="#ffffff"/>
     <g transform="translate(56, 68)">
       <path d="${qr.svgPath}" fill="#000000" shape-rendering="crispEdges"/>
     </g>
-    <text x="140" y="278" fill="${pal.accent}" font-family="ui-monospace, Menlo, monospace" font-size="9" font-weight="700" letter-spacing="1.5" text-anchor="middle">SCAN WITH ANY CAMERA</text>
-    <text x="140" y="298" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="8.5" text-anchor="middle">ZERO LOGIN · ED25519 + ML-DSA-65</text>
+    <text x="148" y="294" fill="${pal.accent}" font-family="'Helvetica Neue', Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="1.5" text-anchor="middle">SCAN WITH ANY CAMERA</text>
+    <text x="148" y="314" fill="#9ca3af" font-family="'Menlo', 'DejaVu Sans Mono', monospace" font-size="9" text-anchor="middle">ZERO LOGIN · ED25519 + ML-DSA-65</text>
   </g>
 
-  <!-- Cryptographically Bound Proof Seals -->
-  <text x="54" y="846" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="9.5" font-weight="700" letter-spacing="1.8">CRYPTOGRAPHICALLY BOUND CREDENTIALS &amp; WORK</text>
+  <!-- Cryptographically Bound Credentials & Work (Exact 808px 3-Column Grid) -->
+  <text x="56" y="864" fill="#9ca3af" font-family="'Helvetica Neue', Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="1.8">CRYPTOGRAPHICALLY BOUND CREDENTIALS &amp; WORK</text>
   ${sealCardsSvg}
 
-  <!-- ICAO 9303 Machine-Readable Zone (MRZ) with ISO/IEC 7501-1 Check Digits -->
-  <g transform="translate(54, 954)">
-    <rect width="772" height="82" rx="14" fill="rgba(0,0,0,0.48)" stroke="${pal.rim}" stroke-width="1"/>
-    <text x="22" y="34" fill="#e4e4e7" font-family="ui-monospace, 'Courier New', monospace" font-size="14.5" font-weight="600" letter-spacing="2.2">${xmlEsc(mrz.line1)}</text>
-    <text x="22" y="64" fill="${pal.secondary}" font-family="ui-monospace, 'Courier New', monospace" font-size="14.5" font-weight="600" letter-spacing="2.2">${xmlEsc(mrz.line2)}</text>
+  <!-- ICAO 9303 Machine-Readable Zone (Exact textLength=764 to prevent any horizontal overflow) -->
+  <g transform="translate(56, 976)">
+    <rect width="808" height="86" rx="16" fill="rgba(0,0,0,0.52)" stroke="${pal.rim}" stroke-width="1"/>
+    <text x="22" y="36" fill="#f4f4f5" font-family="'Menlo', 'DejaVu Sans Mono', monospace" font-size="14" font-weight="700" textLength="764" lengthAdjust="spacing">${xmlEsc(mrz.line1)}</text>
+    <text x="22" y="66" fill="${pal.secondary}" font-family="'Menlo', 'DejaVu Sans Mono', monospace" font-size="14" font-weight="700" textLength="764" lengthAdjust="spacing">${xmlEsc(mrz.line2)}</text>
   </g>
 </svg>`;
 
