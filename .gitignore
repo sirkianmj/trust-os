@@ -1,4 +1,4 @@
 node_modules/
 .tgcloud/
 .DS_Store
-tgcloud/lib/issuer_secret.local.js
+tgcloud/lib/issuer_secret.js

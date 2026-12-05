@@ -1,6 +1,6 @@
 import { signPqcMessage, verifyPqcMessage } from './pqc.js';
 import { bytesToBase64Url } from './ed25519.js';
-import { ISSUER_SECRET_MATERIAL } from './issuer_secret.local.js';
+import { ISSUER_SECRET_MATERIAL } from './issuer_secret.js';
 
 const DOMAIN = new TextEncoder().encode('TRUSTKEY-ISSUER-KEY-CHECK-V1\0');
 
