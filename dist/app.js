@@ -1,35 +1,81 @@
 
-async function renderSvgToPngBlob(svgMarkup, scale = 2) {
-  const cleanSvg = String(svgMarkup || '')
-    .replace(/<metadata>[\s\S]*?<\/metadata>/gi, '')
-    .trim();
-  if (!cleanSvg.startsWith('<svg')) {
-    throw new Error('Passport SVG markup is empty or invalid');
+function embedLsbWatermarkInCanvas(ctx, width, height, watermarkText) {
+  if (!watermarkText) return;
+  const payloadBytes = new TextEncoder().encode('TKLSB1:' + watermarkText + '\0');
+  const totalBits = payloadBytes.length * 8;
+  const imgData = ctx.getImageData(0, 0, width, height);
+  const data = imgData.data;
+
+  // Embed into blue channel LSB along top security band (y = 44..54, x = 120..width-120)
+  let bitIdx = 0;
+  for (let y = 44; y < 56 && bitIdx < totalBits; y++) {
+    for (let x = 120; x < width - 120 && bitIdx < totalBits; x++) {
+      const p = (y * width + x) * 4;
+      if (data[p + 3] < 250) continue; // only opaque pixels
+      const byteVal = payloadBytes[bitIdx >> 3];
+      const bit = (byteVal >> (7 - (bitIdx & 7))) & 1;
+      data[p + 2] = (data[p + 2] & 0xfe) | bit;
+      bitIdx++;
+    }
   }
-  const dataUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(cleanSvg);
-  const img = new Image();
-  img.decoding = 'async';
-  await new Promise((resolve, reject) => {
-    img.onload = resolve;
-    img.onerror = () => reject(new Error('WebKit failed to decode SVG data URL'));
-    img.src = dataUrl;
-  });
-  const w = img.naturalWidth || 920;
-  const h = img.naturalHeight || 1120;
-  const canvas = document.createElement('canvas');
-  canvas.width = w * scale;
-  canvas.height = h * scale;
-  const ctx = canvas.getContext('2d');
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-  return await new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => {
-      if (blob) resolve(blob);
-      else reject(new Error('Canvas PNG encoding returned empty blob'));
-    }, 'image/png');
-  });
+  ctx.putImageData(imgData, 0, 0);
+}
+
+async function renderSvgToPngBlob(svgMarkup, scale = 2) {
+  // Parse via DOMParser as text/html -> extract <svg> -> serialize with XMLSerializer so WebKit ALWAYS gets 100% valid XML
+  const doc = new DOMParser().parseFromString(String(svgMarkup || ''), 'text/html');
+  const svgEl = doc.querySelector('svg');
+  if (!svgEl) throw new Error('Passport SVG element missing');
+
+  // Extract signed QR verification token from the passport SVG text/path context if available
+  const rawStr = String(svgMarkup || '');
+  const qMatch = rawStr.match(/verify\.html#q=([A-Za-z0-9_.-]+)/);
+  const qToken = qMatch ? qMatch[1] : '';
+
+  // Remove <metadata> custom namespace node before rasterization so WebKit never rejects custom XML prefixes
+  const metaEl = svgEl.querySelector('metadata');
+  if (metaEl) metaEl.remove();
+  svgEl.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  svgEl.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
+
+  const serializedSvg = new XMLSerializer().serializeToString(svgEl);
+  const svgBlob = new Blob([serializedSvg], { type: 'image/svg+xml;charset=utf-8' });
+  const url = URL.createObjectURL(svgBlob);
+
+  try {
+    const img = new Image();
+    img.decoding = 'async';
+    await new Promise((resolve, reject) => {
+      img.onload = resolve;
+      img.onerror = () => reject(new Error('Browser failed to render normalized passport SVG'));
+      img.src = url;
+    });
+
+    const w = 920;
+    const h = 1120;
+    const canvas = document.createElement('canvas');
+    canvas.width = w * scale;
+    canvas.height = h * scale;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+    // Embed invisible LSB cryptographic watermark into the PNG pixel matrix
+    if (qToken) {
+      embedLsbWatermarkInCanvas(ctx, canvas.width, canvas.height, qToken);
+    }
+
+    return await new Promise((resolve, reject) => {
+      canvas.toBlob((blob) => {
+        if (blob) resolve(blob);
+        else reject(new Error('PNG encoding returned empty blob'));
+      }, 'image/png');
+    });
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 

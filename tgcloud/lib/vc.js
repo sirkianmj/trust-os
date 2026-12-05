@@ -459,6 +459,34 @@ function renderSeededCryptographicGuilloche(cx, cy, merkleRoot, accentColor) {
 }
 
 // Original Sovereign Astrolabe Crest (Geometric 7-Engine Seal — Zero Copy)
+
+function renderCryptoFingerprintMatrix(merkleRoot, pqcRoot, x, y, accentColor) {
+  const hex = (String(merkleRoot || '') + String(pqcRoot || '')).replace(/[^0-9a-f]/gi, 'a').padEnd(64, '5');
+  let cells = '';
+  const size = 7.5;
+  const gap = 2.5;
+  // Symmetric 7x7 cryptographic matrix (columns 0..3 mirrored to 6..4)
+  for (let row = 0; row < 7; row++) {
+    for (let col = 0; col < 4; col++) {
+      const idx = (row * 4 + col) % hex.length;
+      const nibble = parseInt(hex[idx], 16) || 0;
+      const active = (nibble & 1) === 1 || nibble > 9;
+      const high = nibble >= 12;
+      const drawCell = (c) => {
+        const cx = x + c * (size + gap);
+        const cy = y + row * (size + gap);
+        if (!active) {
+          return `<rect x="${cx.toFixed(1)}" y="${cy.toFixed(1)}" width="${size}" height="${size}" rx="1.5" fill="rgba(255,255,255,0.05)"/>`;
+        }
+        return `<rect x="${cx.toFixed(1)}" y="${cy.toFixed(1)}" width="${size}" height="${size}" rx="1.5" fill="${high ? accentColor : '#10b981'}" opacity="${high ? '0.95' : '0.72'}"/>`;
+      };
+      cells += drawCell(col);
+      if (col < 3) cells += drawCell(6 - col);
+    }
+  }
+  return `<g>${cells}</g>`;
+}
+
 function renderTrustKeyAstrolabeCrest(x, y, accentColor) {
   let ticks = '';
   for (let i = 0; i < 24; i++) {
@@ -658,7 +686,7 @@ export async function renderProofPackSvg({
   const avatarVisual = `<g id="passportAvatarSlot">${embeddedAvatarDataUri ? `<image href="${embeddedAvatarDataUri}" x="56" y="166" width="132" height="132" clip-path="url(#avatarClip)" preserveAspectRatio="xMidYMid slice"/>` : sigilMarkup}</g>`;
 
   // Sovereign Cryptographic Identity Instrument (920 x 1120 — exact pixel-locked geometry)
-  const rawSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="920" height="1120" viewBox="0 0 920 1120">
+  const rawSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="920" height="1120" viewBox="0 0 920 1120" data-verify-url="${xmlEsc(qrVerifyUrl)}">
   <defs>
     <clipPath id="avatarClip"><circle cx="122" cy="232" r="66"/></clipPath>
     <linearGradient id="instrumentBase" x1="0" y1="0" x2="1" y2="1">
@@ -705,6 +733,7 @@ export async function renderProofPackSvg({
     <text x="0" y="0" fill="${pal.accent}" font-family="'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="700" letter-spacing="4">TRUSTKEY  ·  SOVEREIGN DIGITAL PASSPORT</text>
     <text x="0" y="22" fill="#9ca3af" font-family="'Menlo', 'DejaVu Sans Mono', monospace" font-size="10.5" letter-spacing="1.4">INSTRUMENT MARK IV  ·  W3C VC 2.0  ·  NIST FIPS 204 ML-DSA-65  ·  ${xmlEscUpper(tier.title)}</text>
   </g>
+  ${renderCryptoFingerprintMatrix(merkleRoot, pqc.pqcRoot, 726, 35, pal.accent)}
   ${renderTrustKeyAstrolabeCrest(816, 44, pal.accent)}
 
   <line x1="56" y1="118" x2="864" y2="118" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>

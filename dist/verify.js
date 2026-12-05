@@ -1,3 +1,49 @@
+
+async function extractLsbWatermarkFromPng(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    await new Promise((resolve, reject) => {
+      img.onload = resolve;
+      img.onerror = () => reject(new Error('Unable to read PNG image file'));
+      img.src = url;
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    const { data, width, height } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+
+    const bytes = [];
+    let curByte = 0;
+    let bitCount = 0;
+
+    for (let y = 44; y < 56 && bytes.length < 2048; y++) {
+      for (let x = 120; x < width - 120 && bytes.length < 2048; x++) {
+        const p = (y * width + x) * 4;
+        if (data[p + 3] < 250) continue;
+        const bit = data[p + 2] & 1;
+        curByte = (curByte << 1) | bit;
+        bitCount++;
+        if (bitCount === 8) {
+          if (curByte === 0) {
+            const text = new TextDecoder().decode(new Uint8Array(bytes));
+            if (text.startsWith('TKLSB1:')) return text.slice(7);
+            return null;
+          }
+          bytes.push(curByte);
+          curByte = 0;
+          bitCount = 0;
+        }
+      }
+    }
+    return null;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 function b64UrlToBytes(b64url) {
   const b64 = String(b64url || '').replace(/-/g, '+').replace(/_/g, '/');
   const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
@@ -216,8 +262,8 @@ function renderManualInput(root, statusBadge, initialError = '') {
       <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:14px;">
         <button id="runVerifyBtn" class="btn btn-primary" type="button">Verify Cryptographic Signature</button>
         <label class="btn" style="cursor:pointer;">
-          Upload Signed Passport .SVG
-          <input id="svgFileInput" type="file" accept=".svg,image/svg+xml" style="display:none;" />
+          Verify Passport Image (.PNG / .SVG)
+          <input id="svgFileInput" type="file" accept=".png,image/png,.svg,image/svg+xml" style="display:none;" />
         </label>
       </div>
     </div>
@@ -234,6 +280,20 @@ function renderManualInput(root, statusBadge, initialError = '') {
   document.getElementById('svgFileInput').onchange = async (ev) => {
     const file = ev.target.files?.[0];
     if (!file) return;
+    if (file.type === 'image/png' || file.name.toLowerCase().endsWith('.png')) {
+      try {
+        const extractedQ = await extractLsbWatermarkFromPng(file);
+        if (!extractedQ) {
+          renderManualInput(root, statusBadge, 'FORENSIC AUDIT FAILED: No cryptographic LSB pixel watermark found in this PNG (image may be edited, re-compressed, or forged).');
+          return;
+        }
+        window.location.hash = `q=${extractedQ}`;
+        boot();
+      } catch (err) {
+        renderManualInput(root, statusBadge, err.message);
+      }
+      return;
+    }
     const text = await file.text();
     const match = text.match(/<trustkey:sdJwt>([\s\S]*?)<\/trustkey:sdJwt>/);
     if (!match || !match[1].trim()) {
