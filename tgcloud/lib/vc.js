@@ -364,7 +364,7 @@ export async function renderProofPackSvg({
     pqcPublicKey: keySet.mlDsa65PublicKey,
   });
 
-  const verifyUrl = `https://app9013598020.tgcloud.ai/?v=${entity.telegramId}`;
+  const verifyUrl = `https://t.me/${botUsername}?start=verify_${entity.telegramId}`;
   const qr = generateQrSvgPath(verifyUrl, 120);
   const mrz = generateCryptographicProofStrip(entity, merkleRoot, pqc.pqcShortRoot, keySet.keyId);
 

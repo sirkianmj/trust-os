@@ -31,19 +31,25 @@ const state = {
 };
 
 async function callPublicEndpoint(name, input = {}) {
-  if (tg?.Serverless?.call) {
-    return callEndpoint(name, input);
-  }
   const res = await fetch(`/api/${name}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
     body: JSON.stringify(input),
   });
-  const json = await res.json();
-  if (!json?.ok) {
-    throw new Error(json?.description || json?.error || 'Verification request failed');
+  const text = await res.text();
+  let json = null;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new Error(`HTTP ${res.status}: ${text.slice(0, 120)}`);
   }
-  return json.result;
+  if (!res.ok || json?.ok === false) {
+    throw new Error(json?.description || json?.error || `HTTP ${res.status}`);
+  }
+  return json?.result !== undefined ? json.result : json;
 }
 
 function callEndpoint(name, input = {}) {
@@ -492,9 +498,12 @@ function renderTrustTab() {
           <button class="btn btn-primary" id="issueCredentialBtn" type="button">Issue &amp; Verify Passport</button>
           <button class="btn btn-secondary" id="sendProofPackBtn" type="button">Send Signed Card to Chat</button>
         </div>
-        <div id="issuedSdJwtBox" class="code-box hidden" style="margin-top:8px;align-items:center;justify-content:space-between;gap:8px;">
-          <code id="issuedSdJwtPreview" style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:65%;"></code>
-          <button class="btn btn-secondary" id="copySdJwtBtn" type="button" style="flex-shrink:0;">Copy SD-JWT</button>
+        <div id="issuedSdJwtBox" class="code-box hidden" style="margin-top:8px;flex-direction:column;gap:8px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;">
+            <code id="issuedSdJwtPreview" style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:62%;"></code>
+            <button class="btn btn-secondary" id="copySdJwtBtn" type="button" style="flex-shrink:0;">Copy SD-JWT</button>
+          </div>
+          <button class="btn btn-primary" id="copyWebPassportLinkBtn" type="button" style="width:100%;">Copy Public Web Verification Link (Zero-Login)</button>
         </div>
         <p class="hint" id="credentialStatus" role="status" aria-live="polite">No signed credential has been issued in this session.</p>
       </div>
@@ -856,39 +865,204 @@ function openStoreSheet() {
         if (res.freeEquipped) {
           showToast(`Equipped ${res.tier.name} free!`);
           closeModal();
-          async function renderPublicPassportView(verifyTarget) {
+          function resolveAnchorHref(node) {
+  if (node.url) return node.url;
+  const val = String(node.anchorValue || '').trim();
+  if (node.anchorType === 'git_commit') {
+    return val.startsWith('http') ? val : `https://github.com/${val.replace(/^@/, '')}`;
+  }
+  if (node.anchorType === 'orcid') {
+    return `https://orcid.org/${val.replace(/^https?:\/\/orcid\.org\//i, '')}`;
+  }
+  if (node.anchorType === 'doi' || node.anchorType === 'techrxiv') {
+    return `https://doi.org/${val.replace(/^https?:\/\/(dx\.)?doi\.org\//i, '')}`;
+  }
+  if (node.anchorType === 'zenodo') {
+    const id = val.replace(/^.*zenodo\./i, '');
+    return `https://zenodo.org/records/${id}`;
+  }
+  if (node.anchorType === 'wikidata') {
+    return `https://www.wikidata.org/wiki/${val.toUpperCase()}`;
+  }
+  if (node.anchorType === 'domain') {
+    return val.startsWith('http') ? val : `https://${val}`;
+  }
+  return '';
+}
+
+async function verifyBundleInBrowser(sdJwt) {
+  const didRes = await fetch('/did.json', { cache: 'no-store' });
+  if (!didRes.ok) throw new Error('Could not fetch /did.json public trust anchor');
+  const didDoc = await didRes.json();
+
+  const parts = String(sdJwt || '').split('~');
+  const jwtParts = parts[0].split('.');
+  if (jwtParts.length !== 3) throw new Error('Malformed SD-JWT token');
+
+  const [encHeader, encPayload, encSig] = jwtParts;
+  const header = JSON.parse(new TextDecoder().decode(credentialBase64UrlToBytes(encHeader)));
+  const payload = JSON.parse(new TextDecoder().decode(credentialBase64UrlToBytes(encPayload)));
+  const sigEnv = JSON.parse(new TextDecoder().decode(credentialBase64UrlToBytes(encSig)));
+
+  const vm = (didDoc.verificationMethod || []).find(
+    (m) => m.id === `${payload.issuer?.id}#${header.kid}`
+  );
+  if (!vm) throw new Error(`Issuer key ${header.kid} not found in /did.json`);
+
+  // Verify Ed25519 via WebCrypto
+  const spkiBytes = credentialBase64UrlToBytes(vm.ed25519PublicKeySpki);
+  const edPubKey = await crypto.subtle.importKey('spki', spkiBytes, { name: 'Ed25519' }, false, ['verify']);
+  const domain = new TextEncoder().encode('TRUSTKEY-HYBRID-SIGNATURE-V1\0');
+  const signingBytes = new TextEncoder().encode(`${encHeader}.${encPayload}`);
+  const msg = new Uint8Array(domain.length + signingBytes.length);
+  msg.set(domain, 0);
+  msg.set(signingBytes, domain.length);
+
+  const edOk = await crypto.subtle.verify(
+    'Ed25519',
+    edPubKey,
+    credentialBase64UrlToBytes(sigEnv.ed25519),
+    msg
+  );
+
+  // Verify NIST FIPS 204 ML-DSA-65 via dist/mldsa-verifier.js
+  const verifierMod = await import('/mldsa-verifier.js');
+  const pqcOk = verifierMod.verifyMlDsa65(
+    credentialBase64UrlToBytes(sigEnv.mldsa65),
+    msg,
+    credentialBase64UrlToBytes(vm.mlDsa65PublicKeyBase64Url)
+  ) === true;
+
+  if (!edOk || !pqcOk) {
+    throw new Error(`Signature check failed (Ed25519=${edOk}, ML-DSA-65=${pqcOk})`);
+  }
+
+  // Decode disclosed claims and verify SHA-256 digests against payload.credentialSubject._sd
+  const allowed = new Set(payload?.credentialSubject?._sd || []);
+  const disclosed = {};
+  for (const d of parts.slice(1).filter(Boolean)) {
+    const hashBuf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(d));
+    const hArr = new Uint8Array(hashBuf);
+    let hBin = '';
+    for (let i = 0; i < hArr.length; i++) hBin += String.fromCharCode(hArr[i]);
+    const digestB64 = btoa(hBin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+    if (!allowed.has(digestB64)) throw new Error('Selective disclosure SHA-256 digest mismatch');
+    const tuple = JSON.parse(new TextDecoder().decode(credentialBase64UrlToBytes(d)));
+    disclosed[tuple[1]] = tuple[2];
+  }
+
+  return { header, payload, disclosed };
+}
+
+async function renderPublicPassportView({ passportHashParam = '', verifyIdParam = '' } = {}) {
   document.getElementById('tabsNav')?.classList.add('hidden');
   document.getElementById('tabContent').innerHTML = '<div class="skeleton"></div>';
-  try {
-    const data = await callPublicEndpoint('public_verify', { query: verifyTarget });
-    const s = data.subject;
+
+  let bundle = null;
+  if (passportHashParam) {
+    try {
+      const jsonStr = new TextDecoder().decode(credentialBase64UrlToBytes(passportHashParam));
+      bundle = JSON.parse(jsonStr);
+    } catch (e) {
+      document.getElementById('tabContent').innerHTML = `<div class="surface">Invalid passport bundle: ${esc(e.message)}</div>`;
+      return;
+    }
+  }
+
+  if (!bundle?.sdJwt) {
+    const tgVerifyUrl = verifyIdParam
+      ? `https://t.me/VerifyMeTrustOSBot?start=verify_${encodeURIComponent(verifyIdParam)}`
+      : 'https://t.me/VerifyMeTrustOSBot';
     document.getElementById('entityHeader').innerHTML = `
       <div class="entity-left">
-        ${renderAvatar({ username: s.username, displayName: s.displayName, cosmeticTier: 'standard' }, 50)}
         <div>
-          <div class="entity-name">${esc(s.username ? '@' + s.username : s.displayName || s.did)}</div>
-          <div class="subtext">Level <b>${s.level}</b> · <b>${s.famePoints.toLocaleString()} FAME</b> · <span style="color:#10b981;font-weight:700;">● CRYPTOGRAPHICALLY VERIFIED</span></div>
+          <div class="entity-name">TrustKey Sovereign Passport Verifier</div>
+          <div class="subtext">W3C VC 2.0 · Ed25519 + NIST FIPS 204 ML-DSA-65</div>
+        </div>
+      </div>
+    `;
+    document.getElementById('tabContent').innerHTML = `
+      <div class="surface">
+        <div class="section-head"><span class="section-title">Verify Any TrustKey Passport Offline</span></div>
+        <div class="subtext" style="margin-bottom:10px;">
+          Paste a copied <b>SD-JWT</b> credential below to cryptographically verify its <b>Ed25519 + FIPS 204 ML-DSA-65</b> signatures directly against <code>/did.json</code> in your browser, or open the live Telegram bot verifier.
+        </div>
+        <div class="stack">
+          <textarea id="manualSdJwtInput" rows="4" placeholder="Paste eyJhbGciOiJFZDI1NTE5K01MLURTQS02NS... SD-JWT token here" style="width:100%;background:#09090b;color:#fff;border:1px solid rgba(255,255,255,0.14);border-radius:10px;padding:10px;font-family:monospace;font-size:11px;"></textarea>
+          <button class="btn btn-primary" id="verifyManualSdJwtBtn" type="button">Verify Signature Against /did.json</button>
+          <a class="btn btn-secondary" href="${esc(tgVerifyUrl)}" target="_blank" rel="noopener" style="text-align:center;text-decoration:none;">Verify Live in Telegram Bot ↗</a>
+        </div>
+        <div id="manualVerifyResult" style="margin-top:12px;"></div>
+      </div>
+    `;
+    const btn = document.getElementById('verifyManualSdJwtBtn');
+    if (btn) {
+      btn.onclick = () => {
+        const val = document.getElementById('manualSdJwtInput')?.value.trim();
+        if (!val) return showToast('Paste an SD-JWT token first');
+        renderPublicPassportView({
+          passportHashParam: btoa(JSON.stringify({ sdJwt: val })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, ''),
+        });
+      };
+    }
+    return;
+  }
+
+  try {
+    const verified = await verifyBundleInBrowser(bundle.sdJwt);
+    const subj = verified.payload.credentialSubject || {};
+    const uname = subj.username ? `@${subj.username}` : (subj.displayName || subj.id);
+    const tgHref = subj.username ? `https://t.me/${subj.username}` : '';
+
+    document.getElementById('entityHeader').innerHTML = `
+      <div class="entity-left">
+        ${renderAvatar({ username: subj.username, displayName: subj.displayName, cosmeticTier: 'standard' }, 50)}
+        <div>
+          <div class="entity-name">${tgHref ? `<a href="${esc(tgHref)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none;">${esc(uname)} ↗</a>` : esc(uname)}</div>
+          <div class="subtext">Continuity: <b>${esc(String(subj.continuityState || 'continuous').toUpperCase())}</b> · <span style="color:#10b981;font-weight:700;">● CRYPTOGRAPHICALLY VERIFIED</span></div>
         </div>
       </div>
     `;
 
-    const anchorsHtml = data.verifiedNodes.length
-      ? data.verifiedNodes.map((n) => `
-          <div class="list-item">
-            <b>${esc(n.title)}</b>
-            <div class="hint">${esc(n.anchorType.toUpperCase())} · SHA-256 Proof: <code>${esc(n.proofHash.slice(0, 20))}…</code></div>
-          </div>
-        `).join('')
-      : '<div class="hint">No external anchors published yet.</div>';
+    const anchors = Array.isArray(bundle.anchors) ? bundle.anchors : [];
+    const anchorsHtml = anchors.length
+      ? anchors.map((n) => {
+          const href = resolveAnchorHref({ anchorType: n.type, anchorValue: n.value, url: n.url });
+          return `
+            <div class="list-item" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+              <div>
+                <b>${esc(n.title || n.value)}</b>
+                <div class="hint">${esc(String(n.type || '').toUpperCase())} · SHA-256: <code>${esc(String(n.hash || '').slice(0, 18))}…</code></div>
+              </div>
+              ${href ? `<a class="btn btn-secondary" href="${esc(href)}" target="_blank" rel="noopener" style="text-decoration:none;flex-shrink:0;">Open Proof ↗</a>` : ''}
+            </div>
+          `;
+        }).join('')
+      : '<div class="hint">No external anchors included in this disclosure.</div>';
 
-    const assetsHtml = data.verifiedAssets.length
-      ? data.verifiedAssets.map((a) => `
-          <div class="list-item">
-            <b>${esc(a.username ? '@' + a.username : a.displayName)}</b>
-            <div class="hint">${esc(a.relationType.replace('owned_', '').toUpperCase())} · Proof: ${esc(a.proofMethod)}</div>
-          </div>
+    const assets = Array.isArray(bundle.assets) ? bundle.assets : [];
+    const assetsHtml = assets.length
+      ? assets.map((a) => {
+          const label = a.username ? `@${a.username}` : a.name;
+          const href = a.username ? `https://t.me/${a.username}` : '';
+          return `
+            <div class="list-item" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+              <div>
+                <b>${esc(label)}</b>
+                <div class="hint">${esc(String(a.rel || '').replace('owned_', '').toUpperCase())} · Proof: ${esc(a.method || '')}</div>
+              </div>
+              ${href ? `<a class="btn btn-secondary" href="${esc(href)}" target="_blank" rel="noopener" style="text-decoration:none;flex-shrink:0;">Open ↗</a>` : ''}
+            </div>
+          `;
+        }).join('')
+      : '<div class="hint">Primary Telegram identity anchor verified.</div>';
+
+    const disclosedEntries = Object.entries(verified.disclosed || {});
+    const disclosedHtml = disclosedEntries.length
+      ? disclosedEntries.map(([k, v]) => `
+          <div class="kv"><span>${esc(k)}</span><b>${esc(String(v))}</b></div>
         `).join('')
-      : '<div class="hint">Primary Telegram anchor only.</div>';
+      : '<div class="hint">Zero-disclosure presentation (signature & Merkle root verified without revealing raw scores).</div>';
 
     document.getElementById('tabContent').innerHTML = `
       <div class="surface">
@@ -896,33 +1070,42 @@ function openStoreSheet() {
           <span class="section-title">Sovereign Digital Passport</span>
           <span class="tag tag-solid">FIPS 204 ML-DSA-65</span>
         </div>
-        <div class="proofpack-box">${data.proofPackSvg}</div>
-        <div class="code-box" style="margin-top:10px;align-items:center;justify-content:space-between;gap:8px;">
-          <code style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:65%;">${esc(data.sdJwt.slice(0, 28))}…</code>
-          <button class="btn btn-secondary copy-btn" data-copy="${esc(data.sdJwt)}" type="button">Copy SD-JWT</button>
+        <div class="subtext" style="color:#10b981;margin-bottom:8px;font-weight:600;">
+          ✓ Independent Browser Verification Passed · Key ${esc(verified.header.kid)}
+        </div>
+        ${bundle.svg ? `<div class="proofpack-box">${bundle.svg}</div>` : ''}
+        <div class="subtext" style="margin-top:8px;">
+          Merkle Root: <code>${esc(String(subj.evidence?.merkleRoot || '').slice(0, 28))}…</code>
         </div>
       </div>
 
       <div class="surface">
-        <div class="section-head"><span class="section-title">Cryptographically Bound Work &amp; Identity (${data.verifiedNodes.length})</span></div>
+        <div class="section-head"><span class="section-title">Selectively Disclosed Claims (${disclosedEntries.length})</span></div>
+        ${disclosedHtml}
+      </div>
+
+      <div class="surface">
+        <div class="section-head"><span class="section-title">Cryptographically Bound Work &amp; Identity (${anchors.length})</span></div>
         ${anchorsHtml}
       </div>
 
       <div class="surface">
-        <div class="section-head"><span class="section-title">Verified Telegram Portfolio (${data.verifiedAssets.length})</span></div>
+        <div class="section-head"><span class="section-title">Verified Telegram Portfolio (${assets.length})</span></div>
         ${assetsHtml}
       </div>
     `;
-    bindTabEvents();
   } catch (err) {
-    document.getElementById('tabContent').innerHTML = `<div class="surface">Verification Error: ${esc(err.message)}</div>`;
+    document.getElementById('tabContent').innerHTML = `<div class="surface" style="color:#ef4444;">Cryptographic Verification Failed: ${esc(err.message)}</div>`;
   }
 }
 
 const urlParams = new URLSearchParams(window.location.search);
-const publicVerifyParam = urlParams.get('v') || urlParams.get('verify');
-if (publicVerifyParam && (!tg?.initData || tg.initData.length < 20)) {
-  renderPublicPassportView(publicVerifyParam);
+const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+const passportHashParam = hashParams.get('passport') || '';
+const publicVerifyParam = urlParams.get('v') || urlParams.get('verify') || '';
+
+if (passportHashParam || (publicVerifyParam && (!tg?.initData || tg.initData.trim().length === 0))) {
+  renderPublicPassportView({ passportHashParam, verifyIdParam: publicVerifyParam });
 } else {
   loadProfile();
 }
