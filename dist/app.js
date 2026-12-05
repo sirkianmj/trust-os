@@ -1,27 +1,35 @@
 
 async function renderSvgToPngBlob(svgMarkup, scale = 2) {
-  const svgBlob = new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' });
-  const url = URL.createObjectURL(svgBlob);
-  try {
-    const img = new Image();
-    img.decoding = 'async';
-    await new Promise((resolve, reject) => {
-      img.onload = resolve;
-      img.onerror = () => reject(new Error('Failed to rasterize passport image'));
-      img.src = url;
-    });
-    const canvas = document.createElement('canvas');
-    canvas.width = (img.naturalWidth || 920) * scale;
-    canvas.height = (img.naturalHeight || 1120) * scale;
-    const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    return await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
-  } finally {
-    URL.revokeObjectURL(url);
+  const cleanSvg = String(svgMarkup || '')
+    .replace(/<metadata>[\s\S]*?<\/metadata>/gi, '')
+    .trim();
+  if (!cleanSvg.startsWith('<svg')) {
+    throw new Error('Passport SVG markup is empty or invalid');
   }
+  const dataUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(cleanSvg);
+  const img = new Image();
+  img.decoding = 'async';
+  await new Promise((resolve, reject) => {
+    img.onload = resolve;
+    img.onerror = () => reject(new Error('WebKit failed to decode SVG data URL'));
+    img.src = dataUrl;
+  });
+  const w = img.naturalWidth || 920;
+  const h = img.naturalHeight || 1120;
+  const canvas = document.createElement('canvas');
+  canvas.width = w * scale;
+  canvas.height = h * scale;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return await new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error('Canvas PNG encoding returned empty blob'));
+    }, 'image/png');
+  });
 }
 
 
