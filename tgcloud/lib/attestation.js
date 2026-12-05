@@ -44,6 +44,7 @@ export async function issueSovereignAttestation({
   contextType = 'artifact',
   contextRef = '',
   stakeStars = 0,
+  purchaseId = null,
 }) {
   if (!attesterEntity || !targetEntity) {
     throw new Error('Both attester and target entities are required');
@@ -72,6 +73,27 @@ export async function issueSovereignAttestation({
     throw new Error(
       'Lock 1 Violation: Negative attestations require a bond of at least 10 Telegram Stars'
     );
+  }
+
+  if (purchaseId !== null) {
+    if (typeof purchaseId !== 'string' || !purchaseId) {
+      throw new Error('INVALID_ATTESTATION_PURCHASE_ID');
+    }
+
+    const existingPurchaseAttestation = await db
+      .select()
+      .from(attestations)
+      .where(eq(attestations.purchaseId, purchaseId))
+      .get();
+
+    if (existingPurchaseAttestation) {
+      return {
+        attestation: existingPurchaseAttestation,
+        slashed: existingPurchaseAttestation.slashed,
+        targetVector: await recomputeTrustVector(targetEntity.id),
+        alreadyIssued: true,
+      };
+    }
   }
 
   const attesterVector = await db
@@ -113,30 +135,57 @@ export async function issueSovereignAttestation({
     })
   );
 
-  const [created] = await db
-    .insert(attestations)
-    .values({
-      attesterEntityId: attesterEntity.id,
-      targetEntityId: targetEntity.id,
-      polarity,
-      contextType,
-      contextRef: cleanRef,
-      contextHash,
-      stakeStars: cleanStake,
-      weight: autoSlashed ? 0 : weight,
-      manufactureRisk: riskEval.manufactureRisk,
-      xaiExplanation: riskEval.explanation,
-      slashed: autoSlashed,
-      status: autoSlashed ? 'slashed' : 'active',
-    })
-    .returning()
-    .run();
+  let created;
+  let alreadyIssued = false;
+
+  try {
+    const [inserted] = await db
+      .insert(attestations)
+      .values({
+        attesterEntityId: attesterEntity.id,
+        targetEntityId: targetEntity.id,
+        polarity,
+        contextType,
+        contextRef: cleanRef,
+        contextHash,
+        purchaseId,
+        stakeStars: cleanStake,
+        weight: autoSlashed ? 0 : weight,
+        manufactureRisk: riskEval.manufactureRisk,
+        xaiExplanation: riskEval.explanation,
+        slashed: autoSlashed,
+        status: autoSlashed ? 'slashed' : 'active',
+      })
+      .returning()
+      .run();
+
+    created = inserted;
+  } catch (error) {
+    // The unique database index arbitrates concurrent retries.
+    if (purchaseId) {
+      const existingPurchaseAttestation = await db
+        .select()
+        .from(attestations)
+        .where(eq(attestations.purchaseId, purchaseId))
+        .get();
+
+      if (existingPurchaseAttestation) {
+        created = existingPurchaseAttestation;
+        alreadyIssued = true;
+      } else {
+        throw error;
+      }
+    } else {
+      throw error;
+    }
+  }
 
   const updatedTargetVector = await recomputeTrustVector(targetEntity.id);
 
   return {
     attestation: created,
-    slashed: autoSlashed,
+    slashed: Boolean(created.slashed),
+    alreadyIssued,
     targetVector: updatedTargetVector,
   };
 }

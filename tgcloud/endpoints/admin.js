@@ -5,10 +5,8 @@ import { db, EndpointError } from 'sdk';
 import { eq, desc } from 'sdk/db';
 import {
   botAdmins,
-  creationNodes,
   customShopItems,
   entities,
-  linkedAccounts,
   trustVectors,
 } from '../schema.js';
 import { ensureEntityAndVector } from '../lib/vector.js';
@@ -42,27 +40,18 @@ export default async function (input = {}, ctx = {}) {
     currentAdmin = inserted;
   }
 
-  if (!isMasterCreator && !currentAdmin) {
+  if (!isMasterCreator) {
     throw new EndpointError('Access Denied: God Panel is restricted strictly to the Creator.', { code: 'FORBIDDEN' });
   }
 
   const action = input?.action || 'overview';
 
-  // 1. PERMANENT PURGE OF ALL SEEDED / FAKE TEST USERS
+  // 1. DISABLED: the previous purge left dependent records behind.
   if (action === 'purge_test_users') {
-    const fakeIds = [1000101, 1000102, 1000103, 1000104, 1000105, 1000106];
-    let purged = 0;
-    for (const fid of fakeIds) {
-      const ent = await db.select().from(entities).where(eq(entities.telegramId, fid)).get();
-      if (ent) {
-        await db.delete(creationNodes).where(eq(creationNodes.entityId, ent.id)).run();
-        await db.delete(trustVectors).where(eq(trustVectors.entityId, ent.id)).run();
-        await db.delete(linkedAccounts).where(eq(linkedAccounts.ownerEntityId, ent.id)).run();
-        await db.delete(entities).where(eq(entities.id, ent.id)).run();
-        purged++;
-      }
-    }
-    return { success: true, purged, message: `Purged ${purged} fake accounts. Authentic database restored.` };
+    throw new EndpointError(
+      'Test-user purge is disabled until a dependency-aware deletion workflow exists.',
+      { code: 'ACTION_DISABLED' }
+    );
   }
 
   // 2. FREE COSMETIC EQUIPPING FOR CREATOR

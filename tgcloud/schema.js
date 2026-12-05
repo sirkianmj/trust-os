@@ -149,6 +149,7 @@ export const attestations = table(
   {
     id: integer('id').primaryKey({ autoIncrement: true }),
     attesterEntityId: integer('attester_entity_id').notNull(),
+    purchaseId: text('purchase_id'),
     targetEntityId: integer('target_entity_id').notNull(),
     polarity: text('polarity').notNull(),
     contextType: text('context_type').notNull(),
@@ -165,6 +166,7 @@ export const attestations = table(
   (t) => ({
     idxAttestTarget: index('idx_attestations_target').on(t.targetEntityId, t.status),
     idxAttestAttester: index('idx_attestations_attester').on(t.attesterEntityId),
+    uidxAttestationPurchase: uniqueIndex('uidx_attestations_purchase_id').on(t.purchaseId),
   })
 );
 
@@ -306,5 +308,34 @@ export const governanceVotes = table(
   },
   (t) => ({
     uidxVoteUnique: uniqueIndex('uidx_governance_vote_unique').on(t.disputeId, t.voterEntityId),
+  })
+);
+
+
+// Server-authoritative Telegram Stars purchase intents.
+// Amount, payer, recipient and purpose are stored server-side.
+// The Telegram invoice payload contains only purchaseId and version.
+export const purchaseIntents = table(
+  'purchase_intents',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    purchaseId: text('purchase_id').notNull(),
+    payerTelegramId: integer('payer_telegram_id').notNull(),
+    entityId: integer('entity_id').notNull(),
+    purpose: text('purpose').notNull(),
+    expectedStars: integer('expected_stars').notNull(),
+    currency: text('currency').notNull().default('XTR'),
+    metadata: json('metadata').notNull(),
+    status: text('status').notNull().default('pending'),
+    chargeId: text('charge_id'),
+    createdAt: integer('created_at', { mode: 'timestamp' }).default(sql`(unixepoch())`),
+    expiresAt: integer('expires_at').notNull(),
+    fulfilledAt: integer('fulfilled_at', { mode: 'timestamp' }),
+  },
+  (t) => ({
+    uidxPurchaseId: uniqueIndex('uidx_purchase_intents_purchase_id').on(t.purchaseId),
+    uidxPurchaseCharge: uniqueIndex('uidx_purchase_intents_charge_id').on(t.chargeId),
+    idxPurchasePayer: index('idx_purchase_intents_payer').on(t.payerTelegramId),
+    idxPurchaseStatus: index('idx_purchase_intents_status').on(t.status),
   })
 );

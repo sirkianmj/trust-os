@@ -42,9 +42,9 @@ export default async function (cq) {
       parse_mode: 'HTML',
       disable_web_page_preview: true,
       text:
-        `<b>TRUSTKEY OFFICIAL CERTIFICATE</b>\n` +
-        `<i>Forward this message to prove your verified reputation in any chat.</i>\n\n` +
-        `<blockquote><b>Account:</b> ${crown}${label}\n<b>Status:</b> ${entity.continuityState.toUpperCase()} · <b>${entity.famePoints || 0} FAME</b>\n` +
+        `<b>TRUSTKEY PROFILE SNAPSHOT</b>\n` +
+        `<i>Informational profile snapshot. It is not a cryptographically signed credential.</i>\n\n` +
+        `<blockquote><b>Account:</b> ${crown}${label}\n<b>Continuity:</b> ${String(entity.continuityState || 'unknown').toUpperCase()} · <b>${entity.famePoints || 0} FAME</b>\n` +
         `<b>Identity:</b> ${p(vector.identity.value)}  |  <b>Work:</b> ${p(vector.creation.value)}  |  <b>Behavior:</b> ${p(vector.behavioral.value)}</blockquote>\n\n` +
         `<blockquote expandable><b>Verified Work:</b>\n${workLines}\n\n<b>Linked Assets:</b>\n${assetLines}</blockquote>\n\n` +
         `🔎 <a href="https://t.me/${me.username}?start=verify_${entity.telegramId}">Verify live with @${me.username}</a>`,
@@ -94,16 +94,57 @@ export default async function (cq) {
 
   if (data.startsWith('buy:')) {
     const tierKey = data.slice(4);
-    const tier = COSMETIC_TIERS[tierKey];
-    if (tier && tier.stars > 0) {
-      await api.answerCallbackQuery({ callback_query_id: cq.id });
+
+    try {
+      const allTiers = await getAllCosmeticTiers();
+      const tier = allTiers[tierKey];
+
+      if (
+        !tier ||
+        tier.active === false ||
+        tier.isCreatorOnly ||
+        !Number.isSafeInteger(Number(tier.stars)) ||
+        Number(tier.stars) < 1
+      ) {
+        await api.answerCallbackQuery({
+          callback_query_id: cq.id,
+          text: 'This cosmetic tier is unavailable.',
+          show_alert: true,
+        });
+        return;
+      }
+
+      const purchase = await createPurchaseIntent({
+        payerTelegramId: cq.from?.id,
+        entityId: entity.id,
+        purpose: 'buy_cosmetic',
+        expectedStars: Number(tier.stars),
+        metadata: { tierKey },
+      });
+
+      await api.answerCallbackQuery({
+        callback_query_id: cq.id,
+      });
+
       await sendStarsInvoice({
         chatId,
         title: `TrustKey: ${tier.name}`,
         description: `${tier.description} (+${tier.fameBonus} Fame Points)`,
-        payloadObj: { purpose: 'buy_cosmetic', tierKey, entityId: entity.id },
-        starsAmount: tier.stars,
+        payloadObj: JSON.parse(purchase.invoicePayload),
+        starsAmount: Number(tier.stars),
       });
+      return;
+    } catch (error) {
+      console.error('[TrustKey] Cosmetic purchase initialization failed:', error);
+      try {
+        await api.answerCallbackQuery({
+          callback_query_id: cq.id,
+          text: 'Purchase could not be initialized. Please try again.',
+          show_alert: true,
+        });
+      } catch (answerError) {
+        console.error('[TrustKey] Callback error response failed:', answerError);
+      }
       return;
     }
   }

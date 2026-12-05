@@ -1,7 +1,6 @@
 import { db } from 'sdk';
 import { eq, desc, and } from 'sdk/db';
 import {
-  botAdmins,
   creationNodes,
   customShopItems,
   entities,
@@ -230,7 +229,6 @@ export async function getHallOfFame(limit = 30) {
 }
 
 export async function checkIsAdmin(telegramId) {
-  if (MASTER_CREATOR_IDS.has(Number(telegramId))) return true;
-  const row = await db.select().from(botAdmins).where(eq(botAdmins.telegramId, Number(telegramId))).get();
-  return Boolean(row);
+  // Database roles are not authoritative until permission-scoped RBAC exists.
+  return MASTER_CREATOR_IDS.has(Number(telegramId));
 }

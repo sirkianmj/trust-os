@@ -2,11 +2,15 @@
   "name": "trustkey",
   "private": true,
   "devDependencies": {
-    "@tgcloud/cli": "^0.2.0"
+    "@tgcloud/cli": "^0.2.0",
+    "esbuild": "^0.25.12"
   },
   "scripts": {
     "deploy": "tgcloud push",
     "status": "tgcloud status",
     "run": "tgcloud run"
+  },
+  "dependencies": {
+    "@noble/post-quantum": "^0.7.0"
   }
 }

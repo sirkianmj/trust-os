@@ -1,6 +1,8 @@
-// dist/app.js — TrustKey Sovereign OS with Self-Contained 4K Canvas-to-PNG Delivery
+// dist/app.js — TrustKey Mini App
+import { ml_dsa65 } from './mldsa-verifier.js';
 
 const tg = window.Telegram?.WebApp;
+
 if (tg) {
   tg.ready();
   tg.expand();
@@ -32,6 +34,206 @@ function callEndpoint(name, input = {}) {
       else resolve(data);
     });
   });
+}
+
+
+const TRUSTKEY_ISSUER_URL = "https://essay-legislative-dpi-hoped.trycloudflare.com";
+
+function canonicalizeCredential(value) {
+  if (Array.isArray(value)) return value.map(canonicalizeCredential);
+  if (value && typeof value === 'object') {
+    const result = {};
+    for (const key of Object.keys(value).sort()) {
+      if (value[key] !== undefined) {
+        result[key] = canonicalizeCredential(value[key]);
+      }
+    }
+    return result;
+  }
+  return value;
+}
+
+function credentialBase64UrlToBytes(value) {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]+$/.test(value)) {
+    throw new Error('Invalid Base64URL credential data.');
+  }
+  const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized + '='.repeat((4 - normalized.length % 4) % 4);
+  const binary = atob(padded);
+  return Uint8Array.from(binary, ch => ch.charCodeAt(0));
+}
+
+async function issuerFetch(path, options = {}) {
+  const response = await fetch(`${TRUSTKEY_ISSUER_URL}${path}`, {
+    ...options,
+    headers: {
+      Accept: 'application/json',
+      ...(options.headers || {}),
+    },
+    cache: 'no-store',
+  });
+
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    throw new Error('Issuer returned an invalid response.');
+  }
+
+  if (!response.ok) {
+    throw new Error(data?.error || `Issuer request failed (${response.status}).`);
+  }
+  return data;
+}
+
+async function issueAndVerifyCredential() {
+  const button = document.getElementById('issueCredentialBtn');
+  const status = document.getElementById('credentialStatus');
+
+  if (!button || !status) return;
+
+  if (!tg?.initData || tg.initData.length < 20) {
+    throw new Error('Open TrustKey inside Telegram to issue a credential.');
+  }
+
+  button.disabled = true;
+  button.textContent = 'Issuing…';
+  status.textContent = 'Authenticating and requesting signed credential…';
+
+  try {
+    const keyData = await issuerFetch('/v1/keys');
+    const keys = keyData?.keys;
+
+    if (!Array.isArray(keys) || keys.length !== 1) {
+      throw new Error('Issuer did not publish exactly one active key.');
+    }
+
+    const publishedKey = keys[0];
+
+    if (
+      publishedKey.algorithm !== 'ML-DSA-65' ||
+      publishedKey.standard !== 'FIPS 204' ||
+      typeof publishedKey.keyId !== 'string' ||
+      typeof publishedKey.publicKey !== 'string'
+    ) {
+      throw new Error('Issuer public-key metadata is invalid.');
+    }
+
+    status.textContent = 'Requesting credential from the authenticated issuer…';
+
+    const issued = await issuerFetch('/v1/issue', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rawInitData: tg.initData }),
+    });
+
+    if (
+      issued.algorithm !== 'ML-DSA-65' ||
+      issued.standard !== 'FIPS 204' ||
+      issued.keyId !== publishedKey.keyId ||
+      issued.publicKey !== publishedKey.publicKey ||
+      !issued.payload ||
+      typeof issued.payload !== 'object' ||
+      Array.isArray(issued.payload) ||
+      typeof issued.signature !== 'string'
+    ) {
+      throw new Error('Credential or issuer key metadata does not match.');
+    }
+
+    const payload = issued.payload;
+    const userId = Number(issued.telegramUserId);
+    const authenticatedUserId = Number(tg.initDataUnsafe?.user?.id);
+
+    if (
+      !Number.isSafeInteger(userId) ||
+      userId <= 0 ||
+      userId !== authenticatedUserId ||
+      payload.issuer?.id !== 'did:web:trustkey.tgcloud.ai' ||
+      payload.credentialSubject?.id !== `did:telegram:user:${userId}`
+    ) {
+      throw new Error('Credential issuer or subject identity is invalid.');
+    }
+
+    const validFrom = Date.parse(payload.validFrom);
+    const validUntil = Date.parse(payload.validUntil);
+    const now = Date.now();
+
+    if (
+      !Number.isFinite(validFrom) ||
+      !Number.isFinite(validUntil) ||
+      validFrom > now + 30000 ||
+      validUntil <= now ||
+      validUntil <= validFrom ||
+      typeof payload.credentialSubject?.evidence?.merkleRoot !== 'string' ||
+      payload.credentialSubject.evidence.merkleRoot.length < 20
+    ) {
+      throw new Error('Credential validity period or evidence root is invalid.');
+    }
+
+    status.textContent = 'Verifying ML-DSA-65 signature locally…';
+
+    const publicKey = credentialBase64UrlToBytes(publishedKey.publicKey);
+    const signature = credentialBase64UrlToBytes(issued.signature);
+
+    if (publicKey.length !== 1952 || signature.length !== 3309) {
+      throw new Error('ML-DSA-65 key or signature has an invalid length.');
+    }
+
+    const canonicalPayload = JSON.stringify(canonicalizeCredential(payload));
+    const message = new TextEncoder().encode(canonicalPayload);
+
+    const signatureValid = ml_dsa65.verify(signature, message, publicKey);
+
+    if (signatureValid !== true) {
+      throw new Error('Local ML-DSA-65 signature verification failed.');
+    }
+
+    state.issuedCredential = {
+      payload,
+      signature: issued.signature,
+      publicKey: publishedKey.publicKey,
+      keyId: publishedKey.keyId,
+      locallyVerified: true,
+    };
+
+    const signatureBadge = document.getElementById('credentialSignatureBadge');
+    if (signatureBadge) {
+      signatureBadge.textContent = 'Verified';
+    }
+
+    status.textContent =
+      `Signature verified locally · ML-DSA-65 · ${publishedKey.keyId}. ` +
+      'This proves the issuer signed this payload; it does not independently prove the truth of its claims.';
+
+    // Non-destructive tamper-resistance test: only a temporary copy is modified.
+    const tamperedPayload = JSON.parse(JSON.stringify(payload));
+    tamperedPayload.credentialSubject.id += '.tampered';
+
+    const tamperedMessage = new TextEncoder().encode(
+      JSON.stringify(canonicalizeCredential(tamperedPayload))
+    );
+
+    const tamperRejected =
+      ml_dsa65.verify(signature, tamperedMessage, publicKey) === false;
+
+    console.info(
+      '[TrustKey tamper-resistance test]',
+      tamperRejected ? 'PASS — modified payload rejected' : 'FAIL — modified payload was not rejected'
+    );
+
+    status.textContent += tamperRejected
+      ? ' Tamper-resistance test: PASS.'
+      : ' WARNING: tamper-resistance test failed.';
+
+    button.textContent = 'Signature Verified';
+    showToast('Credential signature verified locally.');
+  } catch (error) {
+    status.textContent = `Not verified: ${error.message}`;
+    button.textContent = 'Retry Issuance';
+    throw error;
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function showToast(msg) {
@@ -242,10 +444,12 @@ function renderTrustTab() {
     ${p.isSelf ? `
       <div class="surface">
         <div class="section-head">
-          <span class="section-title">Verified Certificate</span>
-          <span class="tag">Forwardable</span>
+          <span class="section-title">Trust Profile Snapshot</span>
+          <span class="tag" id="credentialSignatureBadge">Unsigned</span>
         </div>
-        <button id="sendCertBtn" class="btn btn-primary" style="width:100%;">Send Certificate to Bot Chat</button>
+        <p class="hint">Issue a signed TrustKey credential and verify its ML-DSA-65 signature locally in this browser.</p>
+        <button class="primary-btn" id="issueCredentialBtn" type="button">Issue &amp; Verify Credential</button>
+        <p class="hint" id="credentialStatus" role="status" aria-live="polite">No signed credential has been issued in this session.</p>
       </div>
     ` : ''}
 
@@ -259,12 +463,9 @@ function renderTrustTab() {
 
     <div class="surface">
       <div class="section-head">
-        <span class="section-title">Sovereign ProofPack Badge (Scannable QR)</span>
+        <span class="section-title">Trust Profile Snapshot</span>
       </div>
       <div class="proofpack-box" id="proofPackSvgContainer">${p.proofPackSvg}</div>
-      <div style="margin-top:14px;">
-        <button id="sendBadgeToChatBtn" class="btn btn-primary" style="width:100%;padding:14px;font-size:14px;">Deliver 4K Badge Photo to Telegram</button>
-      </div>
     </div>
   `;
 }
@@ -779,56 +980,6 @@ function bindTabEvents() {
     };
   });
 
-  // Direct-to-Chat 4K PNG Photo Delivery
-  const sendBadgeToChatBtn = document.getElementById('sendBadgeToChatBtn');
-  if (sendBadgeToChatBtn) {
-    sendBadgeToChatBtn.onclick = async () => {
-      haptic('medium');
-      sendBadgeToChatBtn.disabled = true;
-      sendBadgeToChatBtn.textContent = 'Rendering 4K Credential Photo...';
-      try {
-        const svgContainer = document.getElementById('proofPackSvgContainer');
-        const svg = svgContainer.querySelector('svg');
-        const serializer = new XMLSerializer();
-        let svgStr = serializer.serializeToString(svg);
-        svgStr = svgStr.replace(/&AMP;/gi, '&amp;');
-
-        sendBadgeToChatBtn.textContent = 'Sending Photo to Telegram Chat...';
-        let b64Png = null;
-        try {
-          b64Png = await rasterizeSvgToBase64Png(svgStr);
-        } catch {}
-
-        await callEndpoint('profile', {
-          action: 'send_badge_to_chat',
-          pngBase64: b64Png || undefined,
-        });
-        showToast('4K Badge photo delivered directly to your Telegram chat!');
-      } catch (err) {
-        showToast(err.message);
-      } finally {
-        sendBadgeToChatBtn.disabled = false;
-        sendBadgeToChatBtn.textContent = 'Deliver 4K Badge Photo to Telegram';
-      }
-    };
-  }
-
-  const certBtn = document.getElementById('sendCertBtn');
-  if (certBtn) {
-    certBtn.onclick = async () => {
-      haptic('medium');
-      certBtn.disabled = true;
-      try {
-        await callEndpoint('profile', { action: 'send_certificate' });
-        showToast('Certificate sent to your chat!');
-      } catch (e) {
-        showToast(e.message);
-      } finally {
-        certBtn.disabled = false;
-      }
-    };
-  }
-
   const startBotClaimBtn = document.getElementById('startBotClaimBtn');
   if (startBotClaimBtn) {
     startBotClaimBtn.onclick = async () => {
@@ -904,6 +1055,19 @@ async function loadProfile(targetQuery = '') {
     document.getElementById('tabContent').innerHTML = `<div class="surface">${esc(e.message)}</div>`;
   }
 }
+
+
+document.addEventListener('click', async (event) => {
+  const button = event.target.closest('#issueCredentialBtn');
+  if (!button) return;
+
+  haptic('medium');
+  try {
+    await issueAndVerifyCredential();
+  } catch (error) {
+    showToast(error.message || 'Credential verification failed.');
+  }
+});
 
 document.getElementById('tabsNav').addEventListener('click', (ev) => {
   const btn = ev.target.closest('.seg-btn');

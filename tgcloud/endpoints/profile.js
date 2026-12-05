@@ -3,7 +3,6 @@ import { api, db, EndpointError, InputFile } from 'sdk';
 import { eq, desc } from 'sdk/db';
 import {
   attestations,
-  botAdmins,
   continuityEvents,
   creationEdges,
   creationNodes,
@@ -89,9 +88,9 @@ export default async function (input = {}, ctx = {}) {
   const userId = Number(tgUser.id);
   const isMasterCreator = MASTER_CREATOR_IDS.has(userId);
 
-  const adminRow = await db.select().from(botAdmins).where(eq(botAdmins.telegramId, userId)).get();
-  const isAdmin = isMasterCreator || Boolean(adminRow);
-  const isCreator = isMasterCreator || adminRow?.role === 'creator';
+  // Only the master creator receives administrative privileges.
+  const isAdmin = isMasterCreator;
+  const isCreator = isMasterCreator;
 
   const startParam = ctx?.initData?.start_param || '';
   const referralCodeUsed = startParam.startsWith('ref_') ? startParam.slice(4) : null;
@@ -158,25 +157,51 @@ export default async function (input = {}, ctx = {}) {
     const tier = allTiers[tierKey];
 
     if (isCreator) {
-      const upgraded = await upgradeEntityCosmetic({ entityId: entity.id, tierKey });
-      return { freeEquipped: true, tier: upgraded.tier, famePoints: upgraded.famePoints };
+      const upgraded = await upgradeEntityCosmetic({
+        entityId: entity.id,
+        tierKey,
+      });
+      return {
+        freeEquipped: true,
+        tier: upgraded.tier,
+        famePoints: upgraded.famePoints,
+      };
     }
 
-    if (!tier || tier.stars === 0 || tier.isCreatorOnly) {
-      throw new EndpointError('This tier cannot be purchased.', { code: 'BAD_INPUT' });
+    if (
+      !tier ||
+      tier.active === false ||
+      tier.isCreatorOnly ||
+      !Number.isSafeInteger(Number(tier.stars)) ||
+      Number(tier.stars) < 1
+    ) {
+      throw new EndpointError('This tier cannot be purchased.', {
+        code: 'BAD_INPUT',
+      });
     }
+
+    const payerTelegramId = Number(ctx.initData.user.id);
+    if (!Number.isSafeInteger(payerTelegramId) || payerTelegramId < 1) {
+      throw new EndpointError('Authenticated Telegram identity is unavailable.', {
+        code: 'AUTH_REQUIRED',
+      });
+    }
+
+    const purchase = await createPurchaseIntent({
+      payerTelegramId,
+      entityId: entity.id,
+      purpose: 'buy_cosmetic',
+      expectedStars: Number(tier.stars),
+      metadata: { tierKey },
+    });
 
     const invoiceUrl = await api.createInvoiceLink({
       title: `TrustKey: ${tier.name}`,
       description: `${tier.description} (+${tier.fameBonus.toLocaleString()} Fame Points)`,
-      payload: JSON.stringify({
-        purpose: 'buy_cosmetic',
-        tierKey,
-        entityId: entity.id,
-      }),
+      payload: purchase.invoicePayload,
       provider_token: '',
       currency: 'XTR',
-      prices: [{ label: tier.name, amount: tier.stars }],
+      prices: [{ label: tier.name, amount: Number(tier.stars) }],
     });
 
     return { invoiceUrl, tier };
@@ -186,36 +211,16 @@ export default async function (input = {}, ctx = {}) {
   } else if (action === 'get_transparency') {
     return { specs: TRANSPARENCY_SPECS };
   } else if (action === 'send_badge_to_chat') {
-    throw new EndpointError(
-      'Authenticated credential issuance is temporarily unavailable.',
-      { code: 'ISSUER_SIGNING_NOT_IMPLEMENTED' }
-    );
-
-    /*
-     * Legacy badge-generation implementation retained below temporarily.
-     * It is unreachable while issuer signing is disabled.
-     */
-    // 1. INGEST REAL TELEGRAM PROFILE PICTURE BYTES DIRECTLY VIA BOT API
-    let embeddedAvatarDataUri = null;
-    try {
-      const photoResult = await api.getUserProfilePhotos({ user_id: entity.telegramId, limit: 1 });
-      if (photoResult?.photos?.length > 0 && photoResult.photos[0].length > 0) {
-        const bestPhoto = photoResult.photos[0][photoResult.photos[0].length - 1];
-        const photoBytes = await api.getFileContent(bestPhoto.file_id);
-        if (photoBytes && photoBytes.length > 0) {
-          embeddedAvatarDataUri = `data:image/jpeg;base64,${bytesToBase64(photoBytes)}`;
-        }
-      }
-    } catch (err) {
-      console.warn('Avatar resolution fallback:', err.message);
-    }
-
+    // This is an unsigned visual proof pack, not an issuer-signed credential.
     const vector = await recomputeTrustVector(entity.id);
-    const nodes = await db.select().from(creationNodes).where(eq(creationNodes.entityId, entity.id)).all();
+    const nodes = await db.select().from(creationNodes)
+      .where(eq(creationNodes.entityId, entity.id)).all();
     const portfolio = await getPortfolioForEntity(entity.id);
     const verifiedBadges = [
       ...nodes.filter((n) => n.verified).map((n) => n.title),
-      ...portfolio.filter((p) => p.link.verified).map((p) => p.target.username ? `@${p.target.username}` : p.target.displayName),
+      ...portfolio.filter((p) => p.link.verified).map((p) =>
+        p.target.username ? `@${p.target.username}` : p.target.displayName
+      ),
     ];
 
     let botUser = 'VerifyMeTrustOSBot';
@@ -224,61 +229,29 @@ export default async function (input = {}, ctx = {}) {
       if (me?.username) botUser = me.username;
     } catch {}
 
-    const vc = await issueVerifiableCredential({
-      entity,
-      vector,
-      credentialType: 'vector',
-      evidenceItems: nodes.map((n) => ({ kind: 'creation_node', proofHash: n.proofHash })),
-    });
-
-    // Handle high-resolution rasterized PNG photo delivered as Telegram Photo
-    const rawPng = input.pngBase64;
-    if (rawPng && typeof rawPng === 'string' && rawPng.length > 200) {
-      try {
-        const cleanB64 = rawPng.replace(/^data:image\/[a-z]+;base64,/, '').trim();
-        const bytes = base64UrlToBytes(cleanB64.replace(/\+/g, '-').replace(/\//g, '_'));
-        await api.sendPhoto({
-          chat_id: tgUser.id,
-          photo: new InputFile(bytes, `trustkey-sovereign-passport-${entity.telegramId}.png`),
-          caption:
-            `🪪 <b>TRUSTKEY DIPLOMATIC PASSPORT · W3C VC 2.0</b>\n` +
-            `<b>Holder:</b> <code>did:telegram:${entity.entityType}:${entity.telegramId}</code>\n` +
-            `<b>Classification:</b> SOVEREIGN IDENTITY PASSPORT (PQC SECURE)\n` +
-            `<b>Level:</b> ${calculateUserLevel(entity.famePoints)} (${(entity.famePoints || 0).toLocaleString()} FAME)\n` +
-            `<b>Merkle Root:</b> <code>${vc.merkleRoot.slice(0, 20)}…</code>\n` +
-            `<i>Official Diplomatic Credential Card. Scan QR code to verify live on Telegram.</i>`,
-          parse_mode: 'HTML',
-        });
-        return { success: true, delivered: 'png', merkleRoot: vc.merkleRoot };
-      } catch (err) {
-        console.error('sendPhoto failed, delivering vector file:', err);
-      }
-    }
-
+    const proofHash = nodes.find((n) => n.verified && n.proofHash)?.proofHash || '';
     const svgString = await renderProofPackSvg({
       entity,
       vector,
-      merkleRoot: vc.merkleRoot,
+      merkleRoot: proofHash,
       botUsername: botUser,
       verifiedBadges,
-      sdJwt: vc.sdJwt,
-      embeddedAvatarDataUri,
     });
 
     const svgBytes = new TextEncoder().encode(svgString);
     await api.sendDocument({
       chat_id: tgUser.id,
-      document: new InputFile(svgBytes, `trustkey-diplomatic-passport-${entity.telegramId}.svg`, {
-        type: 'image/svg+xml',
-      }),
+      document: new InputFile(
+        svgBytes,
+        `trustkey-proof-pack-${entity.telegramId}.svg`,
+        { type: 'image/svg+xml' }
+      ),
       caption:
-        `🪪 <b>TRUSTKEY DIPLOMATIC PASSPORT · W3C VC 2.0 (Vector Master)</b>\n` +
-        `<b>Subject:</b> <code>did:telegram:${entity.entityType}:${entity.telegramId}</code>\n` +
-        `<b>Merkle Root:</b> <code>${vc.merkleRoot.slice(0, 20)}…</code>`,
-      parse_mode: 'HTML',
+        `TRUSTKEY VISUAL PROOF PACK\\n` +
+        `Unsigned informational snapshot.\\n` +
+        `No issuer signature or PQC credential is claimed.`,
     });
-
-    return { success: true, delivered: 'svg', merkleRoot: vc.merkleRoot };
+    return { success: true, delivered: 'unsigned_svg' };
   } else if (action === 'send_certificate') {
     const vector = await recomputeTrustVector(entity.id);
     const freshEnt = await db.select().from(entities).where(eq(entities.id, entity.id)).get();
@@ -304,9 +277,9 @@ export default async function (input = {}, ctx = {}) {
       parse_mode: 'HTML',
       disable_web_page_preview: true,
       text:
-        `<b>TRUSTKEY OFFICIAL DIPLOMATIC CERTIFICATE</b>\n` +
-        `<i>Forward this message to prove your verified reputation across Telegram.</i>\n\n` +
-        `<blockquote><b>Account:</b> ${crown}${label}\n<b>Status:</b> ${freshEnt.continuityState === 'continuous' ? 'AUTHENTIC' : escHtml(freshEnt.continuityState.toUpperCase())} · <b>LVL ${calculateUserLevel(freshEnt.famePoints)} (${freshEnt.famePoints.toLocaleString()} FAME)</b>\n` +
+        `<b>TRUSTKEY PROFILE SNAPSHOT</b>\n` +
+        `<i>Informational reputation snapshot. This is not a cryptographically signed credential.</i>\n\n` +
+        `<blockquote><b>Account:</b> ${crown}${label}\n<b>Continuity:</b> ${escHtml(freshEnt.continuityState || 'unknown').toUpperCase()} · <b>LVL ${calculateUserLevel(freshEnt.famePoints)} (${freshEnt.famePoints.toLocaleString()} FAME)</b>\n` +
         `<b>Identity:</b> ${p(vector.identity.value)}  |  <b>Work:</b> ${p(vector.creation.value)}  |  <b>Behavior:</b> ${p(vector.behavioral.value)}</blockquote>\n\n` +
         `<blockquote expandable><b>Verified Work &amp; Creations:</b>\n${workLines}\n\n<b>Linked Channels &amp; Accounts:</b>\n${assetLines}</blockquote>\n\n` +
         `🔎 <a href="${verifyLink}">Verify live with @${escHtml(me.username)}</a>`,

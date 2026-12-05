@@ -1,5 +1,5 @@
 // tgcloud/lib/vc.js
-// ISO/IEC 7810 ID-1 Sovereign Diplomatic Credential (PQC Q-Spot + Embedded Photo + ICAO 9303 MRZ)
+// Decorative profile card. Not an identity document, ICAO MRZ, or cryptographically signed credential.
 
 import {
   buildMerkleTree,
@@ -11,7 +11,7 @@ import {
 } from './ed25519.js';
 import { COSMETIC_TIERS, calculateUserLevel } from './cosmetics.js';
 import { generateQrSvgPath } from './qr.js';
-import { generatePqcCommitment, renderQuantumSpotHologram } from './pqc.js';
+
 
 const VC_CONTEXT = [
   'https://www.w3.org/ns/credentials/v2',
@@ -120,7 +120,7 @@ export async function renderProofPackSvg({
 }) {
   const tier = COSMETIC_TIERS[entity.cosmeticTier] || COSMETIC_TIERS.standard;
   const label = entity.username ? `@${entity.username}` : (entity.displayName || `ID:${entity.telegramId}`);
-  const stateLabel = entity.continuityState === 'continuous' ? 'VERIFIED AUTHENTIC' : entity.continuityState.toUpperCase();
+  const stateLabel = `CONTINUITY: ${String(entity.continuityState || 'UNKNOWN').toUpperCase()} (UNVERIFIED)`;
 
   const idVal = ((vector?.identity?.value ?? 0) * 100).toFixed(0);
   const creation = ((vector?.creationScore ?? 0) * 100).toFixed(0);
@@ -133,7 +133,11 @@ export async function renderProofPackSvg({
   const level = calculateUserLevel(entity.famePoints);
   const shortRoot = String(merkleRoot || '').slice(0, 26);
 
-  const pqc = await generatePqcCommitment({ entity, vector, merkleRoot });
+  const pqc = {
+    pqcRoot: 'NOT-POST-QUANTUM',
+    standard: 'NONE — NO POST-QUANTUM SIGNATURE',
+    pqcShortRoot: 'NO-PQC',
+  };
   const verifyUrl = `https://t.me/${botUsername}?start=verify_${entity.telegramId}`;
   const qr = generateQrSvgPath(verifyUrl, 126);
   const mrz = generatePassportMrz(entity, merkleRoot, pqc.pqcShortRoot);
@@ -163,7 +167,7 @@ export async function renderProofPackSvg({
     ? `<image href="${embeddedAvatarDataUri}" x="134" y="118" width="86" height="86" clip-path="url(#avatarClip)" preserveAspectRatio="xMidYMid slice"/>`
     : `<rect x="134" y="118" width="86" height="86" rx="43" fill="#141416"/><text x="177" y="172" fill="#ffffff" font-family="-apple-system, sans-serif" font-size="34" font-weight="800" text-anchor="middle">${initial}</text>`;
 
-  const qSpotSvg = renderQuantumSpotHologram(722, 172, 36, tier.accent, pqc.pqcShortRoot);
+  const qSpotSvg = ''; // No quantum-security visual is shown without a real PQC proof.
 
   let crownSvg = '';
   if (tier.key === 'singularity') {
@@ -253,7 +257,7 @@ export async function renderProofPackSvg({
   ${crownSvg}
 
   <rect x="764" y="52" width="192" height="32" rx="16" fill="#000000" stroke="${tier.border}" stroke-width="1.5"/>
-  <circle cx="784" cy="68" r="4.5" fill="${entity.continuityState === 'continuous' ? '#10b981' : '#f59e0b'}"/>
+  <circle cx="784" cy="68" r="4.5" fill="#f59e0b"/>
   <text x="796" y="72" fill="#f4f4f5" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.6">${stateLabel}</text>
 
   ${chipSvg}

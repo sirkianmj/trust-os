@@ -1,3 +1,8 @@
+import {
+  acceptSuccessfulPayment,
+  fulfillCosmeticPurchase,
+  fulfillNegativeBondPurchase,
+} from '../lib/purchases.js';
 // tgcloud/handlers/message.js
 import { api, db, InputFile } from 'sdk';
 import { eq, desc } from 'sdk/db';
@@ -87,75 +92,56 @@ export default async function (message) {
   // 1. Telegram Stars Successful Payment
   if (message.successful_payment) {
     const sp = message.successful_payment;
-    let payloadData = {};
+
     try {
-      payloadData = JSON.parse(sp.invoice_payload || '{}');
-    } catch {
-      payloadData = { purpose: 'verification_tip' };
-    }
-
-    const { entity } = await ensureEntityAndVector({
-      telegramId: from.id,
-      entityType: 'user',
-      username: from.username,
-      displayName: [from.first_name, from.last_name].filter(Boolean).join(' '),
-    });
-
-    await recordStarsSettlement({
-      entityId: entity.id,
-      payerTelegramId: from.id,
-      chargeId: sp.telegram_payment_charge_id,
-      purpose: payloadData.purpose || 'verification_tip',
-      starsAmount: sp.total_amount,
-      metadata: payloadData,
-    });
-
-    if (payloadData.purpose === 'buy_cosmetic' && payloadData.tierKey) {
-      const upgraded = await upgradeEntityCosmetic({
-        entityId: entity.id,
-        tierKey: payloadData.tierKey,
+      const paymentResult = await acceptSuccessfulPayment({
+        successfulPayment: sp,
+        payerTelegramId: from.id,
       });
-      await api.sendMessage({
-        chat_id: chat.id,
-        parse_mode: 'HTML',
-        text:
-          `👑 <b>Luxury Tier Unlocked: ${esc(upgraded.tier.name)}!</b>\n` +
-          `Your profile is now recognized as <b>${esc(upgraded.tier.title)}</b>.\n` +
-          `+${upgraded.tier.fameBonus.toLocaleString()} Fame Points awarded! Your new badge is live across Telegram.`,
-      });
-      return;
-    }
 
-    if (payloadData.purpose === 'negative_bond' && payloadData.targetEntityId) {
-      const targetEntity = await db
-        .select()
-        .from(entities)
-        .where(eq(entities.id, Number(payloadData.targetEntityId)))
-        .get();
-      if (targetEntity) {
-        const res = await issueSovereignAttestation({
-          attesterEntity: entity,
-          targetEntity,
-          polarity: 'negative',
-          contextType: 'artifact',
-          contextRef: payloadData.contextRef || 'bonded_dissent',
-          stakeStars: sp.total_amount,
-        });
+      const intent = paymentResult.intent;
+
+      if (intent.purpose === 'buy_cosmetic') {
+        const reward = await fulfillCosmeticPurchase(intent.purchaseId);
+
         await api.sendMessage({
           chat_id: chat.id,
-          parse_mode: 'HTML',
-          text: res.slashed
-            ? `⚠️ <b>Report Rejected:</b> Flagged as manufactured. Your ${sp.total_amount}⭐ bond was slashed.`
-            : `✅ <b>Verified Report Recorded</b> (${sp.total_amount}⭐ bond active).`,
+          text: reward.alreadyFulfilled
+            ? 'Your cosmetic purchase has already been fulfilled.'
+            : `Cosmetic purchase fulfilled successfully. Fame Points: ${reward.famePoints}`,
         });
         return;
       }
+
+      if (intent.purpose === 'negative_bond') {
+        const result = await fulfillNegativeBondPurchase(intent.purchaseId);
+
+        await api.sendMessage({
+          chat_id: chat.id,
+          text: result.alreadyFulfilled
+            ? 'Your negative attestation purchase has already been fulfilled.'
+            : result.slashed
+              ? 'Your 10-Star bond was verified. The attestation was issued but automatically slashed by the coordination-risk check.'
+              : 'Your 10-Star bond was verified and your contextual negative attestation was issued.',
+        });
+        return;
+      }
+
+      await api.sendMessage({
+        chat_id: chat.id,
+        text: 'Payment was verified, but this purchase type has no fulfillment handler. Please contact the administrator.',
+      });
+    } catch (error) {
+      console.error('TRUSTKEY_PAYMENT_PROCESSING_ERROR:', error?.message || error);
+
+      await api.sendMessage({
+        chat_id: chat.id,
+        text:
+          'Your payment update could not be fully processed automatically. ' +
+          'Please contact the bot administrator with your Telegram payment receipt.',
+      });
     }
 
-    await api.sendMessage({
-      chat_id: chat.id,
-      text: `⭐ Payment of ${sp.total_amount} Stars confirmed!`,
-    });
     return;
   }
 
@@ -180,6 +166,47 @@ export default async function (message) {
     displayName: fullName,
     referralCodeUsed,
   });
+
+  // Certificate links resolve to a live informational profile snapshot.
+  if (verifyTargetId !== null) {
+    const targetTelegramId = Number(verifyTargetId);
+
+    if (!Number.isSafeInteger(targetTelegramId) || targetTelegramId < 1) {
+      await api.sendMessage({
+        chat_id: chat.id,
+        text: 'Invalid profile verification link.',
+      });
+      return;
+    }
+
+    const targetEntity = await db.select()
+      .from(entities)
+      .where(eq(entities.telegramId, targetTelegramId))
+      .get();
+
+    if (!targetEntity) {
+      await api.sendMessage({
+        chat_id: chat.id,
+        text: 'This TrustKey profile could not be found.',
+      });
+      return;
+    }
+
+    const targetVector = await recomputeTrustVector(targetEntity.id);
+    const routing = computeEconomicRouting({
+      entity: targetEntity,
+      vector: targetVector,
+    });
+
+    await api.sendMessage({
+      chat_id: chat.id,
+      parse_mode: 'HTML',
+      text:
+        formatVectorMessage(targetEntity, targetVector, routing) +
+        '\\n\\n<i>Live informational profile snapshot only. This does not verify a digital signature or prove that a forwarded certificate is genuine.</i>',
+    });
+    return;
+  }
 
   // 2. Verified Bot Linking via BotFather Forward
   if (chat.type === 'private' && (message.forward_origin || message.forward_from)) {
@@ -398,9 +425,9 @@ export default async function (message) {
       parse_mode: 'HTML',
       disable_web_page_preview: true,
       text:
-        `<b>TRUSTKEY OFFICIAL CERTIFICATE</b>\n` +
-        `<i>Forward this message to prove your verified reputation in any chat.</i>\n\n` +
-        `<blockquote><b>Account:</b> ${crown}${label}\n<b>Status:</b> ${freshEnt.continuityState === 'continuous' ? 'AUTHENTIC' : escHtml(freshEnt.continuityState.toUpperCase())} · <b>LVL ${calculateUserLevel(freshEnt.famePoints)} (${freshEnt.famePoints.toLocaleString()} FAME)</b>\n` +
+        `<b>TRUSTKEY PROFILE SNAPSHOT</b>\n` +
+        `<i>Informational profile snapshot. It is not a cryptographically signed credential.</i>\n\n` +
+        `<blockquote><b>Account:</b> ${crown}${label}\n<b>Continuity:</b> ${escHtml(freshEnt.continuityState || 'unknown').toUpperCase()} · <b>LVL ${calculateUserLevel(freshEnt.famePoints)} (${freshEnt.famePoints.toLocaleString()} FAME)</b>\n` +
         `<b>Identity:</b> ${p(freshVec.identity.value)}  |  <b>Work:</b> ${p(freshVec.creation.value)}  |  <b>Behavior:</b> ${p(freshVec.behavioral.value)}</blockquote>\n\n` +
         `<blockquote expandable><b>Verified Work:</b>\n${workLines}\n\n<b>Linked Accounts &amp; Channels:</b>\n${assetLines}</blockquote>\n\n` +
         `🔎 <a href="${verifyLink}">Verify live with @${escHtml(me.username)}</a>`,

@@ -115,25 +115,55 @@ export function randomSalt(byteLength = 16) {
 export async function verifyTelegramInitData(
   rawInitData,
   botId,
-  { maxAgeSeconds = 86400, useTestEnv = false } = {}
+  { maxAgeSeconds = 86400, maxFutureSkewSeconds = 30, useTestEnv = false } = {}
 ) {
   try {
     if (!rawInitData || typeof rawInitData !== 'string') return { ok: false, error: 'MISSING_INIT_DATA' };
     if (!botId) return { ok: false, error: 'MISSING_BOT_ID' };
 
-    const params = new URLSearchParams(rawInitData);
-    const signatureB64 = params.get('signature');
+    // TGCloud-compatible query parser (URLSearchParams is unavailable).
+    const params = rawInitData.split('&').map(part => {
+      const index = part.indexOf('=');
+      const rawKey = index === -1 ? part : part.slice(0, index);
+      const rawValue = index === -1 ? '' : part.slice(index + 1);
+
+      const decode = value =>
+        decodeURIComponent(value.replace(/\+/g, ' '));
+
+      return [decode(rawKey), decode(rawValue)];
+    });
+
+    const getParam = name => {
+      const entry = params.find(([key]) => key === name);
+      return entry ? entry[1] : null;
+    };
+
+    const signatureB64 = getParam('signature');
     if (!signatureB64) return { ok: false, error: 'MISSING_ED25519_SIGNATURE' };
 
-    const authDate = Number(params.get('auth_date') || 0);
+    const authDateRaw = getParam('auth_date');
+    const authDate = Number(authDateRaw);
     const nowSec = Math.floor(Date.now() / 1000);
-    if (!authDate || (maxAgeSeconds > 0 && nowSec - authDate > maxAgeSeconds)) {
+
+    if (
+      !authDateRaw ||
+      !Number.isSafeInteger(authDate) ||
+      authDate <= 0
+    ) {
+      return { ok: false, error: 'INVALID_AUTH_DATE', authDate, nowSec };
+    }
+
+    if (authDate > nowSec + maxFutureSkewSeconds) {
+      return { ok: false, error: 'AUTH_DATE_IN_FUTURE', authDate, nowSec };
+    }
+
+    if (maxAgeSeconds > 0 && nowSec - authDate > maxAgeSeconds) {
       return { ok: false, error: 'INIT_DATA_EXPIRED', authDate, nowSec };
     }
 
     const fields = {};
     const checkPairs = [];
-    for (const [k, v] of params.entries()) {
+    for (const [k, v] of params) {
       fields[k] = v;
       if (k !== 'hash' && k !== 'signature') checkPairs.push([k, v]);
     }
@@ -221,4 +251,12 @@ export async function verifyMerkleProof(item, proof, expectedRoot) {
         : await sha256Hex(hash + ':' + step.hash);
   }
   return hash === expectedRoot;
+}
+// Strict Telegram authentication for credential issuance.
+// This is intentionally stricter than the general verification default.
+export async function verifyTelegramInitDataForIssuance(rawInitData, botId) {
+  return verifyTelegramInitData(rawInitData, botId, {
+    maxAgeSeconds: 300,
+    maxFutureSkewSeconds: 30,
+  });
 }

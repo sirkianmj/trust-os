@@ -40,7 +40,18 @@ export default async function (input = {}, ctx = {}) {
   });
 
   if (action === 'certificate') {
-    const targetTelegramId = input.telegramId ? Number(input.telegramId) : tgUser.id;
+const requestedTelegramId =
+      input.telegramId == null ? Number(tgUser.id) : Number(input.telegramId);
+
+    if (
+      !Number.isSafeInteger(requestedTelegramId) ||
+      requestedTelegramId <= 0 ||
+      requestedTelegramId !== Number(tgUser.id)
+    ) {
+      throw new Error('FORBIDDEN: credential issuance is restricted to the authenticated user.');
+    }
+
+    const targetTelegramId = requestedTelegramId;
     const targetEntity =
       (await db.select().from(entities).where(eq(entities.telegramId, targetTelegramId)).get()) ||
       entity;
@@ -126,7 +137,18 @@ export default async function (input = {}, ctx = {}) {
     };
   }
 
-  const targetTelegramId = input.telegramId ? Number(input.telegramId) : tgUser.id;
+const requestedTelegramId =
+      input.telegramId == null ? Number(tgUser.id) : Number(input.telegramId);
+
+    if (
+      !Number.isSafeInteger(requestedTelegramId) ||
+      requestedTelegramId <= 0 ||
+      requestedTelegramId !== Number(tgUser.id)
+    ) {
+      throw new Error('FORBIDDEN: credential issuance is restricted to the authenticated user.');
+    }
+
+    const targetTelegramId = requestedTelegramId;
   const targetEntity = await db
     .select()
     .from(entities)
