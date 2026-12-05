@@ -569,17 +569,38 @@ test('E2E: Standalone enterprise verifier verifies SD-JWT offline against did.js
   assert.equal(offlineRes.disclosedClaims['predicate:creation_gte_0_5'], true);
 });
 
-test('E2E: ISO/IEC 18004 QR generator produces valid Version 4-M matrix for public passport URL', async () => {
-  const { generateQrMatrix, generateQrSvgPath } = await import('../tgcloud/lib/qr.js');
+test('E2E: ISO/IEC 18004 QR code decodes cleanly via jsQR to the exact verification URL', async () => {
+  const { generateQrMatrix } = await import('../tgcloud/lib/qr.js');
+  const jsQR = (await import('jsqr')).default;
   const url = 'https://app9013598020.tgcloud.ai/?v=193723111';
-  const matrix = generateQrMatrix(url);
-  assert.equal(matrix.size, 33);
-  // Check top-left finder pattern center & border
-  assert.equal(matrix.modules[0][0], 1);
-  assert.equal(matrix.modules[1][1], 0);
-  assert.equal(matrix.modules[3][3], 1);
-  // Check BCH format info MSB bit at (8,0) for Mask 0 ECC M (0x5412 -> MSB = 1)
-  assert.equal(matrix.modules[8][0], 1);
-  const svg = generateQrSvgPath(url, 112);
-  assert.ok(svg.svgPath.includes('shape-rendering') === false && svg.svgPath.length > 500);
+  const { size, modules } = generateQrMatrix(url);
+
+  // Rasterize with 4-module white quiet zone at 6px per module and decode with jsQR
+  const quiet = 4;
+  const scale = 6;
+  const imgSize = (size + quiet * 2) * scale;
+  const rgba = new Uint8ClampedArray(imgSize * imgSize * 4);
+  rgba.fill(255);
+
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      if (modules[r][c] === 1) {
+        for (let dy = 0; dy < scale; dy++) {
+          for (let dx = 0; dx < scale; dx++) {
+            const px = (c + quiet) * scale + dx;
+            const py = (r + quiet) * scale + dy;
+            const idx = (py * imgSize + px) * 4;
+            rgba[idx] = 0;
+            rgba[idx + 1] = 0;
+            rgba[idx + 2] = 0;
+            rgba[idx + 3] = 255;
+          }
+        }
+      }
+    }
+  }
+
+  const decoded = jsQR(rgba, imgSize, imgSize);
+  assert.ok(decoded, 'jsQR must decode the generated QR image');
+  assert.equal(decoded.data, url);
 });

@@ -3,10 +3,13 @@
   "private": true,
   "devDependencies": {
     "@tgcloud/cli": "^0.2.0",
-    "esbuild": "^0.25.12"
+    "esbuild": "^0.25.12",
+    "jsqr": "^1.4.0",
+    "pngjs": "^7.0.0",
+    "qrcode": "^1.5.4"
   },
   "scripts": {
-    "build": "esbuild tooling/mldsa-verifier.js --bundle --format=esm --platform=neutral --outfile=dist/mldsa-verifier.js && esbuild tooling/mldsa-verifier.js --bundle --format=esm --platform=neutral --outfile=tgcloud/lib/mldsa_bundle.js && node scripts/build-did.mjs",
+    "build": "esbuild tooling/mldsa-verifier.js --bundle --format=esm --platform=neutral --outfile=dist/mldsa-verifier.js && esbuild tooling/mldsa-verifier.js --bundle --format=esm --platform=neutral --outfile=tgcloud/lib/mldsa_bundle.js && esbuild tooling/qr-entry.js --bundle --format=esm --platform=neutral --main-fields=main,module --outfile=tgcloud/lib/qr_bundle.js && node scripts/build-did.mjs",
     "deploy": "npm run build && tgcloud push",
     "status": "tgcloud status",
     "run": "tgcloud run",

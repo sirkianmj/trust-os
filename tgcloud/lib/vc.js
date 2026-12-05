@@ -365,7 +365,7 @@ export async function renderProofPackSvg({
   });
 
   const verifyUrl = `https://app9013598020.tgcloud.ai/?v=${entity.telegramId}`;
-  const qr = generateQrSvgPath(verifyUrl, 112);
+  const qr = generateQrSvgPath(verifyUrl, 120);
   const mrz = generateCryptographicProofStrip(entity, merkleRoot, pqc.pqcShortRoot, keySet.keyId);
 
   const defaultBadges = ['ED25519 + ML-DSA-65', 'W3C VC 2.0 · SD-JWT'];
@@ -442,8 +442,8 @@ export async function renderProofPackSvg({
   </g>
 
   <!-- Minimalist QR Verification Plate -->
-  <g transform="translate(822, 82)">
-    <rect x="-12" y="-12" width="136" height="136" rx="14" fill="#ffffff"/>
+  <g transform="translate(812, 74)">
+    <rect x="-14" y="-14" width="148" height="148" rx="14" fill="#ffffff"/>
     <path d="${qr.svgPath}" fill="#000000" shape-rendering="crispEdges"/>
   </g>
 
