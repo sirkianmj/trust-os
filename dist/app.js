@@ -37,6 +37,30 @@ function callEndpoint(name, input = {}) {
 }
 
 
+function canonicalizeCredential(value) {
+  if (Array.isArray(value)) return value.map(canonicalizeCredential);
+  if (value && typeof value === 'object') {
+    const result = {};
+    for (const key of Object.keys(value).sort()) {
+      if (value[key] !== undefined) {
+        result[key] = canonicalizeCredential(value[key]);
+      }
+    }
+    return result;
+  }
+  return value;
+}
+
+function credentialBase64UrlToBytes(value) {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]+$/.test(value)) {
+    throw new Error('Invalid Base64URL credential data.');
+  }
+  const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized + '='.repeat((4 - normalized.length % 4) % 4);
+  const binary = atob(padded);
+  return Uint8Array.from(binary, ch => ch.charCodeAt(0));
+}
+
 async function issuerFetch(action, payload = {}) {
   return callEndpoint('issuer_authority', { action, ...payload });
 }
