@@ -1541,7 +1541,7 @@ function bindTabEvents() {
         dlPngBtn.textContent = 'Sending HD PNG to Chat…';
         const rawSvg = state.profile?.proofPackSvg || state.proofPackSvg || '';
         const finalSvg = injectCustomPortraitIntoSvg(rawSvg, localStorage.getItem('tk_custom_portrait') || '');
-        const pngBlob = await renderSvgToPngBlob(finalSvg, 1.5);
+        const pngBlob = await renderSvgToPngBlob(finalSvg, 1.25);
         const pngBase64 = await new Promise((resolve) => {
           const r = new FileReader();
           r.onload = () => resolve(String(r.result || '').split(',')[1] || '');
@@ -1606,7 +1606,7 @@ function bindTabEvents() {
         const res = await (async () => {
     const rawSvg = state.profile?.proofPackSvg || state.proofPackSvg || '';
     const finalSvg = injectCustomPortraitIntoSvg(rawSvg, localStorage.getItem('tk_custom_portrait') || '');
-    const pngBlob = await renderSvgToPngBlob(finalSvg, 1.5);
+    const pngBlob = await renderSvgToPngBlob(finalSvg, 1.25);
     const pngBase64 = await new Promise((resolve) => {
       const r = new FileReader();
       r.onload = () => resolve(String(r.result || '').split(',')[1] || '');

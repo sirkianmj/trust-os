@@ -273,7 +273,7 @@ export default async function (input = {}, ctx = {}) {
     try {
       await api.sendPhoto({
         chat_id: tgUser.id,
-        photo: new InputFile(pngBytes, `trustkey-passport-${entity.telegramId}.png`),
+        photo: (typeof InputFile !== "undefined" ? new InputFile(pngBytes, `trustkey-passport-${entity.telegramId}.png`) : (ctx.InputFile ? new ctx.InputFile(pngBytes, `trustkey-passport-${entity.telegramId}.png`) : new File([pngBytes], `trustkey-passport-${entity.telegramId}.png`, { type: "image/png" }))),
         caption,
         parse_mode: 'HTML',
         reply_markup: replyMarkup,
@@ -282,7 +282,7 @@ export default async function (input = {}, ctx = {}) {
       if (input.asDocument) {
         await api.sendDocument({
           chat_id: tgUser.id,
-          document: new InputFile(pngBytes, `trustkey-passport-${entity.telegramId}-HD.png`),
+          document: (typeof InputFile !== "undefined" ? new InputFile(pngBytes, `trustkey-passport-${entity.telegramId}-HD.png`) : (ctx.InputFile ? new ctx.InputFile(pngBytes, `trustkey-passport-${entity.telegramId}-HD.png`) : new File([pngBytes], `trustkey-passport-${entity.telegramId}-HD.png`, { type: "image/png" }))),
           caption: 'Uncompressed Retina PNG · Embedded LSB Cryptographic Watermark',
         });
       }
