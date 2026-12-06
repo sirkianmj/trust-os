@@ -1,4 +1,74 @@
 
+async function openSovereignPngModal(triggerBtn) {
+  const prevLabel = triggerBtn ? triggerBtn.textContent : '';
+  try {
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.textContent = 'Rendering HD PNG…';
+    }
+    const rawSvg = state.profile?.proofPackSvg || state.proofPackSvg || '';
+    const finalSvg = injectCustomPortraitIntoSvg(rawSvg, localStorage.getItem('tk_custom_portrait') || '');
+    const pngBlob = await renderSvgToPngBlob(finalSvg, 1.5);
+    const blobUrl = URL.createObjectURL(pngBlob);
+    const fileName = `trustkey-passport-${state.profile?.entity?.telegramId || 'verified'}.png`;
+
+    const existing = document.getElementById('tkHdPngModal');
+    if (existing) existing.remove();
+
+    const modal = document.createElement('div');
+    modal.id = 'tkHdPngModal';
+    modal.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(6,10,18,0.95);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;';
+    modal.innerHTML = `
+      <div style="max-width:420px;width:100%;display:flex;flex-direction:column;align-items:center;gap:12px;">
+        <div style="color:#e2e8f0;font-size:13px;font-weight:600;text-align:center;">
+          1380×1680 Retina PNG · Embedded Portrait & LSB Watermark<br/>
+          <span style="color:#38bdf8;font-weight:400;font-size:12px;">Press and hold the image below, then tap Save Image</span>
+        </div>
+        <img id="tkModalPassportImg" src="${blobUrl}" alt="TrustKey Sovereign Passport" style="width:100%;max-height:66vh;object-fit:contain;border-radius:14px;box-shadow:0 20px 50px rgba(0,0,0,0.65);user-select:none;-webkit-user-select:none;-webkit-touch-callout:default;" />
+        <div style="display:flex;gap:10px;width:100%;">
+          <button id="tkSharePngBtn" style="flex:1;padding:12px;border-radius:10px;border:none;background:#0ea5e9;color:#fff;font-weight:600;cursor:pointer;">Share / Save</button>
+          <button id="tkClosePngModal" style="flex:1;padding:12px;border-radius:10px;border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.1);color:#fff;font-weight:600;cursor:pointer;">Close</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+
+    const cleanup = () => {
+      modal.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
+    };
+    document.getElementById('tkClosePngModal').onclick = cleanup;
+    modal.onclick = (ev) => { if (ev.target === modal) cleanup(); };
+
+    document.getElementById('tkSharePngBtn').onclick = async () => {
+      try {
+        const file = new File([pngBlob], fileName, { type: 'image/png' });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: 'TrustKey Sovereign Digital Passport' });
+          return;
+        }
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+      }
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      showToast('Press and hold the passport image above to save to Gallery');
+    };
+  } catch (e) {
+    alert('PNG Render Error: ' + (e?.message || String(e)));
+  } finally {
+    if (triggerBtn) {
+      triggerBtn.disabled = false;
+      triggerBtn.textContent = prevLabel || 'Save HD PNG Image';
+    }
+  }
+}
+
+
 async function buildOptimalPassportPngBase64() {
   const rawSvg = state.profile?.proofPackSvg || state.proofPackSvg || '';
   const finalSvg = injectCustomPortraitIntoSvg(rawSvg, localStorage.getItem('tk_custom_portrait') || '');
@@ -1581,47 +1651,7 @@ function renderTab() {
 function bindTabEvents() {
   const dlPngBtn = document.getElementById('downloadPngPassportBtn');
   if (dlPngBtn) {
-    dlPngBtn.onclick = async () => {
-      try {
-        dlPngBtn.disabled = true;
-        dlPngBtn.textContent = 'Rendering HD PNG…';
-        const rawSvg = state.profile?.proofPackSvg || state.proofPackSvg || '';
-        const finalSvg = injectCustomPortraitIntoSvg(rawSvg, localStorage.getItem('tk_custom_portrait') || '');
-        const pngBlob = await renderSvgToPngBlob(finalSvg, 2);
-        const pngDataUrl = await new Promise((resolve) => {
-          const r = new FileReader();
-          r.onload = () => resolve(String(r.result || ''));
-          r.readAsDataURL(pngBlob);
-        });
-
-        const existing = document.getElementById('tkHdPngModal');
-        if (existing) existing.remove();
-
-        const modal = document.createElement('div');
-        modal.id = 'tkHdPngModal';
-        modal.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(6,10,18,0.92);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;backdrop-filter:blur(8px);';
-        modal.innerHTML = `
-          <div style="max-width:420px;width:100%;display:flex;flex-direction:column;align-items:center;gap:12px;">
-            <div style="color:#e2e8f0;font-size:13px;font-weight:600;text-align:center;">
-              1840×2240 Retina PNG · Embedded Portrait & LSB Watermark<br/>
-              <span style="color:#38bdf8;font-weight:400;font-size:12px;">Long-press (or right-click) the image below to Save to Photos / Gallery</span>
-            </div>
-            <img src="${pngDataUrl}" alt="TrustKey Sovereign Passport" style="width:100%;max-height:68vh;object-fit:contain;border-radius:14px;box-shadow:0 20px 50px rgba(0,0,0,0.6);-webkit-touch-callout:default;" />
-            <div style="display:flex;gap:10px;width:100%;">
-              <button id="tkClosePngModal" style="flex:1;padding:11px;border-radius:10px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.08);color:#fff;font-weight:600;cursor:pointer;">Close</button>
-            </div>
-          </div>
-        `;
-        document.body.appendChild(modal);
-        document.getElementById('tkClosePngModal').onclick = () => modal.remove();
-        modal.onclick = (ev) => { if (ev.target === modal) modal.remove(); };
-      } catch (e) {
-        showToast(e.message || 'PNG render failed');
-      } finally {
-        dlPngBtn.disabled = false;
-        dlPngBtn.textContent = 'Save HD PNG Image';
-      }
-    };
+    dlPngBtn.onclick = () => openSovereignPngModal(dlPngBtn);
   }
 
   const portraitInput = document.getElementById('uploadPortraitInput');
@@ -1918,3 +1948,17 @@ document.getElementById('meBtn').onclick = () => {
 };
 
 loadProfile();
+
+if (!window.__tkPngClickBound) {
+  window.__tkPngClickBound = true;
+  document.addEventListener('click', (ev) => {
+    const btn = ev.target && ev.target.closest ? ev.target.closest('button') : null;
+    if (!btn) return;
+    const txt = (btn.textContent || '').trim();
+    if (txt === 'Save HD PNG Image' || txt === 'Download HD PNG') {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      openSovereignPngModal(btn);
+    }
+  }, true);
+}
