@@ -106,7 +106,8 @@ async function renderSvgToPngBlob(svgMarkup, scale = 2.5) {
   const targetH = Math.round(baseH * scale);
 
   // Force explicit width/height on the root <svg> so WebKit rasterizes vector curves & text at full targetW x targetH
-  const sizedSvg = String(svgMarkup || '').replace(/<svg\b([^>]*)>/i, (full, attrs) => {
+  const crispSvg = String(svgMarkup || '').replace(/<path\b([^>]*d="M0 0h[^"]*")/gi, '<path shape-rendering="crispEdges"$1');
+  const sizedSvg = crispSvg.replace(/<svg\b([^>]*)>/i, (full, attrs) => {
     const cleaned = attrs
       .replace(/\bwidth\s*=\s*["'][^"']*["']/gi, '')
       .replace(/\bheight\s*=\s*["'][^"']*["']/gi, '');
