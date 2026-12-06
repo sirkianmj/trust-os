@@ -250,7 +250,9 @@ export default async function (input = {}, ctx = {}) {
       })),
     };
     const bundleB64 = stringToBase64Url(JSON.stringify(passportBundle));
-    const webVerifierUrl = `https://app9013598020.tgcloud.ai/verify.html#passport=${bundleB64}`;
+    const fullVerifierUrl = `https://app9013598020.tgcloud.ai/verify.html#passport=${bundleB64}`;
+    const compactVerifierUrl = `https://app9013598020.tgcloud.ai/verify.html#q=${vc.sdJwt}`;
+    const webVerifierUrl = fullVerifierUrl.length <= 1024 ? fullVerifierUrl : compactVerifierUrl;
 
     const caption =
       `🛡️ <b>TRUSTKEY SOVEREIGN DIGITAL PASSPORT</b>\n` +
@@ -258,10 +260,9 @@ export default async function (input = {}, ctx = {}) {
       `<b>Authority:</b> @VerifyMeTrustOSBot · W3C VC 2.0\n` +
       `<b>Cryptography:</b> Ed25519 + NIST FIPS 204 ML-DSA-65\n` +
       `<b>Key ID:</b> <code>${escHtml(vc.keyId)}</code>\n` +
-      `<b>Merkle Root:</b> <code>${escHtml(vc.merkleRoot.slice(0, 24))}…</code>\n\n` +
-      `🔗 <a href="${webVerifierUrl}">Verify Live Cryptographic Dossier</a>`;
+      `<b>Merkle Root:</b> <code>${escHtml(vc.merkleRoot.slice(0, 24))}…</code>`;
 
-    const replyMarkup = webVerifierUrl.length <= 2048
+    const replyMarkup = webVerifierUrl.length <= 1024
       ? { inline_keyboard: [[{ text: '🌐 Open Verified Web Dossier', url: webVerifierUrl }]] }
       : undefined;
 
