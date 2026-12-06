@@ -701,7 +701,7 @@ function renderTrustTab() {
       </div>
       <div class="proofpack-box" id="proofPackSvgContainer"><div id="passportPreviewBox" style="background:transparent;padding:0;border:none;">${injectCustomPortraitIntoSvg(p.proofPackSvg, localStorage.getItem('tk_custom_portrait') || '')}</div>
       <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;">
-        <button class="btn btn-primary" id="downloadPngPassportBtn" type="button" style="flex:1;">Send HD PNG Image</button>
+        <button class="btn btn-primary" id="downloadPngPassportBtn" type="button" style="flex:1;">Download HD PNG</button>
         <label class="btn btn-secondary" style="flex:1;text-align:center;cursor:pointer;margin:0;display:inline-flex;align-items:center;justify-content:center;">
           Upload Portrait Photo
           <input id="uploadPortraitInput" type="file" accept="image/*" style="display:none;" />
@@ -1584,15 +1584,37 @@ function bindTabEvents() {
     dlPngBtn.onclick = async () => {
       try {
         dlPngBtn.disabled = true;
-        dlPngBtn.textContent = 'Rendering & Sending PNG…';
-        const pngBase64 = await buildOptimalPassportPngBase64();
-        await callEndpoint('profile', { action: 'send_badge_to_chat', pngBase64, asDocument: true });
-        showToast('Sent HD Retina PNG passport + uncompressed file to your Telegram chat');
+        dlPngBtn.textContent = 'Generating 1840×2240 PNG…';
+        const rawSvg = state.profile?.proofPackSvg || state.proofPackSvg || '';
+        const finalSvg = injectCustomPortraitIntoSvg(rawSvg, localStorage.getItem('tk_custom_portrait') || '');
+        const pngBlob = await renderSvgToPngBlob(finalSvg, 2);
+        const fileName = `trustkey-passport-${state.profile?.entity?.telegramId || 'verified'}.png`;
+        const file = new File([pngBlob], fileName, { type: 'image/png' });
+
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            files: [file],
+            title: 'TrustKey Sovereign Digital Passport',
+          });
+          showToast('Shared 1840×2240 Retina PNG passport');
+        } else {
+          const dlUrl = URL.createObjectURL(pngBlob);
+          const a = document.createElement('a');
+          a.href = dlUrl;
+          a.download = fileName;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(dlUrl), 4000);
+          showToast('Downloaded 1840×2240 Retina PNG passport');
+        }
       } catch (e) {
-        showToast(e.message || 'HD PNG delivery failed');
+        if (e?.name !== 'AbortError') {
+          showToast(e.message || 'PNG export failed');
+        }
       } finally {
         dlPngBtn.disabled = false;
-        dlPngBtn.textContent = 'Send HD PNG Image';
+        dlPngBtn.textContent = 'Download HD PNG';
       }
     };
   }
@@ -1642,10 +1664,7 @@ function bindTabEvents() {
       haptic('medium');
       sendProofPackBtn.disabled = true;
       try {
-        const res = await (async () => {
-    const pngBase64 = await buildOptimalPassportPngBase64();
-    return callEndpoint('profile', { action: 'send_badge_to_chat', pngBase64, asDocument: false });
-  })();
+        const res = await callEndpoint('profile', { action: 'send_badge_to_chat' });
         if (res.proofPackSvg && state.profile) {
           state.profile.proofPackSvg = res.proofPackSvg;
           const box = document.getElementById('proofPackSvgContainer');

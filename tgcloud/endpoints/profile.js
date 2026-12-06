@@ -214,13 +214,6 @@ export default async function (input = {}, ctx = {}) {
     return { fameList };
   } else if (action === 'get_transparency') {
     return { specs: TRANSPARENCY_SPECS };
-  } else if (action === 'upload_png_chunk') {
-    globalThis.__tkPngChunks = globalThis.__tkPngChunks || new Map();
-    const key = `${tgUser.id}:${input.uploadId || 'default'}`;
-    const list = globalThis.__tkPngChunks.get(key) || [];
-    list[Number(input.index) || 0] = String(input.chunk || '');
-    globalThis.__tkPngChunks.set(key, list);
-    return { ok: true, received: Number(input.index) || 0 };
   } else if (action === 'send_badge_to_chat') {
     const vector = await recomputeTrustVector(entity.id);
     const nodes = await db.select().from(creationNodes)
@@ -232,11 +225,12 @@ export default async function (input = {}, ctx = {}) {
     const vc = await issueVerifiableCredential({
       entity,
       vector,
-      credentialType: 'passport',
-      evidenceItems: [
-        ...verifiedNodes.map((n) => ({ nodeId: n.id, anchorType: n.anchorType, proofHash: n.proofHash })),
-        ...verifiedAssets.map((a) => ({ kind: 'telegram_asset', type: a.link.relationType, username: a.target?.username || '' })),
-      ],
+      credentialType: 'vector',
+      evidenceItems: verifiedNodes.map((n) => ({
+        nodeId: n.id,
+        anchorType: n.anchorType,
+        proofHash: n.proofHash,
+      })),
     });
 
     const passportBundle = {
@@ -263,54 +257,32 @@ export default async function (input = {}, ctx = {}) {
       `<b>Holder:</b> ${escHtml(entity.displayName || entity.username || entity.telegramId)}\n` +
       `<b>Authority:</b> @VerifyMeTrustOSBot · W3C VC 2.0\n` +
       `<b>Cryptography:</b> Ed25519 + NIST FIPS 204 ML-DSA-65\n` +
-      `<b>Merkle Root:</b> <code>${escHtml(vc.merkleRoot.slice(0, 24))}…</code>`;
+      `<b>Key ID:</b> <code>${escHtml(vc.keyId)}</code>\n` +
+      `<b>Merkle Root:</b> <code>${escHtml(vc.merkleRoot.slice(0, 24))}…</code>\n\n` +
+      `🔗 <a href="${webVerifierUrl}">Verify Live Cryptographic Dossier</a>`;
 
     const replyMarkup = webVerifierUrl.length <= 2048
       ? { inline_keyboard: [[{ text: '🌐 Open Verified Web Dossier', url: webVerifierUrl }]] }
       : undefined;
 
-    let fullPngBase64 = typeof input.pngBase64 === 'string' ? input.pngBase64 : '';
-    if (input.uploadId && globalThis.__tkPngChunks) {
-      const key = `${tgUser.id}:${input.uploadId}`;
-      const parts = globalThis.__tkPngChunks.get(key);
-      if (Array.isArray(parts) && parts.length > 0) {
-        fullPngBase64 = parts.join('');
-        globalThis.__tkPngChunks.delete(key);
-      }
-    }
-    if (!fullPngBase64 || fullPngBase64.length < 100) {
-      throw new EndpointError('Client PNG image buffer missing — please reload the Mini App and try again.');
-    }
-
-    const bin = atob(fullPngBase64);
-    const pngBytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) pngBytes[i] = bin.charCodeAt(i);
-
     try {
-      await api.sendPhoto({
+      await api.sendMessage({
         chat_id: tgUser.id,
-        photo: new InputFile(pngBytes, `trustkey-passport-${entity.telegramId}.png`),
-        caption,
+        text: caption,
         parse_mode: 'HTML',
+        disable_web_page_preview: true,
         reply_markup: replyMarkup,
       });
-
-      if (input.asDocument) {
-        await api.sendDocument({
-          chat_id: tgUser.id,
-          document: new InputFile(pngBytes, `trustkey-passport-${entity.telegramId}-HD.png`),
-          caption: 'Uncompressed Retina PNG · Embedded LSB Cryptographic Watermark',
-        });
-      }
     } catch (tgErr) {
       throw new EndpointError('Telegram delivery error: ' + (tgErr?.description || tgErr?.message || String(tgErr)));
     }
 
     return {
       success: true,
-      delivered: 'signed_png',
+      delivered: 'signed_dossier',
       keyId: vc.keyId,
       merkleRoot: vc.merkleRoot,
+      verifyUrl: webVerifierUrl,
     };
   } else if (action === 'send_certificate') {
     const vector = await recomputeTrustVector(entity.id);
