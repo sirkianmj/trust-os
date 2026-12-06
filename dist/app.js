@@ -9,14 +9,14 @@ async function openSovereignPngModal(triggerBtn) {
     const rawSvg = state.profile?.proofPackSvg || state.proofPackSvg || '';
     const finalSvg = injectCustomPortraitIntoSvg(rawSvg, localStorage.getItem('tk_custom_portrait') || '');
     let pngBase64 = '';
-    for (const scale of [1.25, 1.0, 0.85]) {
+    for (const scale of [3.0, 2.5, 2.0]) {
       const pngBlob = await renderSvgToPngBlob(finalSvg, scale);
       pngBase64 = await new Promise((resolve) => {
         const r = new FileReader();
         r.onload = () => resolve(String(r.result || '').split(',')[1] || '');
         r.readAsDataURL(pngBlob);
       });
-      if (pngBase64 && pngBase64.length <= 240000) break;
+      if (pngBase64 && pngBase64.length <= 1400000) break;
     }
     await callEndpoint('profile', { action: 'send_badge_to_chat', pngBase64, asDocument: true });
     showToast('Sent HD PNG image + uncompressed file directly to your Telegram chat!');
@@ -99,58 +99,49 @@ function embedLsbWatermarkInCanvas(ctx, width, height, watermarkText) {
   ctx.putImageData(imgData, 0, 0);
 }
 
-async function renderSvgToPngBlob(svgMarkup, scale = 2) {
-  // Parse via DOMParser as text/html -> extract <svg> -> serialize with XMLSerializer so WebKit ALWAYS gets 100% valid XML
-  const doc = new DOMParser().parseFromString(String(svgMarkup || ''), 'text/html');
-  const svgEl = doc.querySelector('svg');
-  if (!svgEl) throw new Error('Passport SVG element missing');
+async function renderSvgToPngBlob(svgMarkup, scale = 2.5) {
+  const baseW = 920;
+  const baseH = 1120;
+  const targetW = Math.round(baseW * scale);
+  const targetH = Math.round(baseH * scale);
 
-  // Extract signed QR verification token from the passport SVG text/path context if available
-  const rawStr = String(svgMarkup || '');
-  const qMatch = rawStr.match(/verify\.html#q=([A-Za-z0-9_.-]+)/);
-  const qToken = qMatch ? qMatch[1] : '';
+  // Force explicit width/height on the root <svg> so WebKit rasterizes vector curves & text at full targetW x targetH
+  const sizedSvg = String(svgMarkup || '').replace(/<svg\b([^>]*)>/i, (full, attrs) => {
+    const cleaned = attrs
+      .replace(/\bwidth\s*=\s*["'][^"']*["']/gi, '')
+      .replace(/\bheight\s*=\s*["'][^"']*["']/gi, '');
+    return `<svg${cleaned} width="${targetW}" height="${targetH}">`;
+  });
 
-  // Remove <metadata> custom namespace node before rasterization so WebKit never rejects custom XML prefixes
-  const metaEl = svgEl.querySelector('metadata');
-  if (metaEl) metaEl.remove();
-  svgEl.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-  svgEl.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
-
-  const serializedSvg = new XMLSerializer().serializeToString(svgEl);
-  const svgBlob = new Blob([serializedSvg], { type: 'image/svg+xml;charset=utf-8' });
+  const svgBlob = new Blob([sizedSvg], { type: 'image/svg+xml;charset=utf-8' });
   const url = URL.createObjectURL(svgBlob);
-
   try {
-    const img = new Image();
-    img.decoding = 'async';
-    await new Promise((resolve, reject) => {
-      img.onload = resolve;
-      img.onerror = () => reject(new Error('Browser failed to render normalized passport SVG'));
-      img.src = url;
+    const img = await new Promise((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = reject;
+      i.src = url;
     });
-
-    const w = 920;
-    const h = 1120;
     const canvas = document.createElement('canvas');
-    canvas.width = w * scale;
-    canvas.height = h * scale;
-    const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#070b14';
+    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.drawImage(img, 0, 0, targetW, targetH);
 
-    // Embed invisible LSB cryptographic watermark into the PNG pixel matrix
-    if (qToken) {
-      embedLsbWatermarkInCanvas(ctx, canvas.width, canvas.height, qToken);
+    // Embed invisible LSB cryptographic watermark into the RGB channels if encoder is present
+    if (typeof embedLsbWatermark === 'function') {
+      try {
+        const imgData = ctx.getImageData(0, 0, targetW, targetH);
+        embedLsbWatermark(imgData, state.profile?.entity?.telegramId || '');
+        ctx.putImageData(imgData, 0, 0);
+      } catch {}
     }
 
-    return await new Promise((resolve, reject) => {
-      canvas.toBlob((blob) => {
-        if (blob) resolve(blob);
-        else reject(new Error('PNG encoding returned empty blob'));
-      }, 'image/png');
-    });
+    return await new Promise((resolve) => canvas.toBlob(resolve, 'image/png', 1.0));
   } finally {
     URL.revokeObjectURL(url);
   }
