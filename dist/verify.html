@@ -3,155 +3,230 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>TrustKey Protocol · Sovereign Identity &amp; Provenance Dossier</title>
+  <title>TrustKey · Sovereign Cryptographic Identity Dossier</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <style>
     :root {
-      --bg: #040406;
-      --surface: #0b0b0f;
-      --surface-2: #111117;
-      --border: rgba(255, 255, 255, 0.10);
-      --text: #f4f4f5;
-      --muted: #8e8e93;
+      --bg: #07090e;
+      --surface: #0d111a;
+      --surface-elevated: #131926;
+      --surface-subtle: rgba(255, 255, 255, 0.025);
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.14);
+      --text: #f8fafc;
+      --text-secondary: #94a3b8;
+      --text-muted: #64748b;
+      --accent: #38bdf8;
+      --accent-soft: rgba(56, 189, 248, 0.12);
       --emerald: #10b981;
-      --emerald-bg: rgba(16, 185, 129, 0.12);
-      --gold: #fbbf24;
+      --emerald-soft: rgba(16, 185, 129, 0.12);
+      --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, 0.12);
+      --danger: #f43f5e;
+      --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+      --sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      background: radial-gradient(ellipse at 50% -10%, #161622 0%, var(--bg) 62%);
+      background:
+        radial-gradient(1100px 520px at 50% -120px, rgba(56, 189, 248, 0.09), transparent 65%),
+        radial-gradient(800px 400px at 85% 10%, rgba(16, 185, 129, 0.05), transparent 60%),
+        var(--bg);
       color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif;
+      font-family: var(--sans);
+      font-variant-numeric: tabular-nums;
       min-height: 100vh;
-      padding: 24px 16px 72px;
+      padding: 28px 20px 88px;
       -webkit-font-smoothing: antialiased;
     }
-    .container { max-width: 920px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
-    .topbar {
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+    .shell { max-width: 1040px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+
+    /* Executive Header Bar */
+    .nav-bar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px;
       padding: 14px 20px; border-radius: 16px;
-      background: rgba(11, 11, 15, 0.88); border: 1px solid var(--border);
-      backdrop-filter: blur(18px);
+      background: rgba(13, 17, 26, 0.82); border: 1px solid var(--border);
+      backdrop-filter: blur(20px);
     }
-    .brand {
-      font-size: 11.5px; font-weight: 700; letter-spacing: 2.8px; color: var(--text);
-      display: flex; align-items: center; gap: 10px;
-    }
-    .brand-emblem {
-      width: 24px; height: 16px; border: 1.5px solid var(--gold); border-radius: 3px;
-      display: inline-flex; align-items: center; justify-content: center; position: relative;
-    }
-    .brand-emblem::after {
-      content: ""; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--gold);
-    }
-    .pill-verified {
-      display: inline-flex; align-items: center; gap: 7px;
-      padding: 6px 13px; border-radius: 999px;
-      background: var(--emerald-bg); border: 1px solid rgba(16, 185, 129, 0.38);
-      color: #34d399; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 11px; font-weight: 700; letter-spacing: 0.9px;
-    }
-    .card {
-      background: var(--surface); border: 1px solid var(--border);
-      border-radius: 22px; padding: 24px;
-      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.58);
-    }
-    .hero { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 18px; }
-    .hero-id { display: flex; align-items: center; gap: 18px; }
-    .monogram {
-      width: 72px; height: 72px; border-radius: 50%;
-      background: linear-gradient(145deg, #27272a, #09090b);
-      border: 1.5px solid rgba(251, 191, 36, 0.55);
+    .brand-lockup { display: flex; align-items: center; gap: 12px; }
+    .brand-mark {
+      width: 32px; height: 32px; border-radius: 9px;
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.18), rgba(16, 185, 129, 0.14));
+      border: 1px solid rgba(56, 189, 248, 0.35);
       display: flex; align-items: center; justify-content: center;
-      font-size: 28px; font-weight: 700; color: var(--gold);
-      box-shadow: 0 0 28px rgba(251, 191, 36, 0.14);
+      color: var(--accent); font-family: var(--mono); font-weight: 700; font-size: 13px;
     }
-    .role-kicker {
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 10.5px; font-weight: 700; letter-spacing: 1.9px; color: var(--gold);
-      text-transform: uppercase; margin-bottom: 4px;
+    .brand-title { font-size: 13px; font-weight: 600; letter-spacing: 0.04em; color: var(--text); }
+    .brand-sub { font-family: var(--mono); font-size: 10.5px; color: var(--text-muted); margin-top: 1px; }
+
+    .status-cluster { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .latency-chip {
+      font-family: var(--mono); font-size: 11px; color: var(--text-secondary);
+      padding: 6px 11px; border-radius: 8px;
+      background: var(--surface-subtle); border: 1px solid var(--border);
     }
-    .holder-name { font-size: 30px; font-weight: 700; letter-spacing: -0.7px; }
-    .holder-sub { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--muted); margin-top: 5px; }
-    .hero-metrics { display: flex; gap: 14px; flex-wrap: wrap; }
-    .metric-pill {
-      background: var(--surface-2); border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 14px; padding: 10px 16px; text-align: right;
+    .status-pill {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 6px 14px; border-radius: 999px;
+      background: var(--emerald-soft); border: 1px solid rgba(16, 185, 129, 0.35);
+      color: #34d399; font-family: var(--mono); font-size: 11px; font-weight: 600; letter-spacing: 0.05em;
     }
-    .metric-pill span { display: block; font-family: ui-monospace, Menlo, monospace; font-size: 9.5px; color: var(--muted); letter-spacing: 1.3px; }
-    .metric-pill strong { display: block; font-size: 20px; font-weight: 700; color: #fff; margin-top: 2px; }
-    .two-col { display: grid; grid-template-columns: 1fr 1.25fr; gap: 18px; }
-    @media (max-width: 760px) { .two-col { grid-template-columns: 1fr; } }
-    .section-label {
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 10.5px; font-weight: 700; letter-spacing: 1.8px;
-      color: var(--muted); text-transform: uppercase; margin-bottom: 14px;
-      display: flex; align-items: center; justify-content: space-between;
+    .status-dot { width: 7px; height: 7px; border-radius: 50%; background: #10b981; box-shadow: 0 0 10px #10b981; }
+
+    /* Surfaces */
+    .panel {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 20px; padding: 26px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
     }
-    .engine-list { display: flex; flex-direction: column; gap: 11px; }
-    .engine-row {
-      background: var(--surface-2); border: 1px solid rgba(255, 255, 255, 0.06);
-      border-radius: 12px; padding: 11px 14px;
-    }
-    .engine-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 12.5px; }
-    .engine-head b { color: #f4f4f5; font-weight: 600; }
-    .engine-head span { font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; color: #34d399; font-weight: 700; }
-    .bar-track { width: 100%; height: 5px; border-radius: 99px; background: rgba(255, 255, 255, 0.07); overflow: hidden; }
-    .bar-fill { height: 100%; border-radius: 99px; background: linear-gradient(90deg, #10b981, #fbbf24); }
-    .kv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
-    .kv-item {
-      background: var(--surface-2); border: 1px solid rgba(255, 255, 255, 0.06);
-      border-radius: 14px; padding: 14px;
-    }
-    .kv-k { font-family: ui-monospace, Menlo, monospace; font-size: 9.5px; color: var(--muted); letter-spacing: 1.3px; text-transform: uppercase; }
-    .kv-v { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--text); font-weight: 600; margin-top: 6px; word-break: break-all; }
-    .proof-list { display: flex; flex-direction: column; gap: 10px; }
-    .proof-row {
+    .panel-header {
       display: flex; align-items: center; justify-content: space-between; gap: 12px;
-      background: var(--surface-2); border: 1px solid rgba(255, 255, 255, 0.08);
+      padding-bottom: 16px; margin-bottom: 18px; border-bottom: 1px solid var(--border);
+    }
+    .panel-title {
+      font-size: 12px; font-weight: 600; letter-spacing: 0.08em;
+      text-transform: uppercase; color: var(--text-secondary);
+    }
+    .panel-tag {
+      font-family: var(--mono); font-size: 10.5px; color: var(--accent);
+      background: var(--accent-soft); border: 1px solid rgba(56, 189, 248, 0.25);
+      padding: 3px 9px; border-radius: 6px;
+    }
+
+    /* Hero Executive Profile */
+    .hero-grid {
+      display: grid; grid-template-columns: 1.35fr 1fr; gap: 24px; align-items: center;
+    }
+    @media (max-width: 820px) { .hero-grid { grid-template-columns: 1fr; } }
+    .identity-block { display: flex; align-items: center; gap: 20px; }
+    .avatar-ring {
+      width: 78px; height: 78px; border-radius: 20px; flex-shrink: 0;
+      background: linear-gradient(145deg, #162033, #0b0f19);
+      border: 1px solid rgba(56, 189, 248, 0.38);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 30px; font-weight: 700; color: var(--accent);
+      box-shadow: 0 12px 32px rgba(56, 189, 248, 0.12);
+    }
+    .eyebrow {
+      display: inline-flex; align-items: center; gap: 8px;
+      font-family: var(--mono); font-size: 11px; font-weight: 600; letter-spacing: 0.08em;
+      color: var(--accent); text-transform: uppercase; margin-bottom: 6px;
+    }
+    .display-name { font-size: 32px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.12; }
+    .did-line {
+      font-family: var(--mono); font-size: 12px; color: var(--text-secondary);
+      margin-top: 7px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    }
+    .algo-strip { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+    .algo-badge {
+      font-family: var(--mono); font-size: 10.5px; font-weight: 500;
+      padding: 4px 10px; border-radius: 7px;
+      background: var(--surface-elevated); border: 1px solid var(--border-strong); color: #cbd5e1;
+    }
+
+    /* Executive KPI Matrix */
+    .kpi-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+    .kpi-card {
+      background: var(--surface-elevated); border: 1px solid var(--border);
       border-radius: 14px; padding: 14px 16px;
     }
-    .proof-kind {
-      font-family: ui-monospace, Menlo, monospace; font-size: 10px; font-weight: 700;
-      letter-spacing: 1.4px; color: #34d399; text-transform: uppercase;
+    .kpi-label { font-family: var(--mono); font-size: 10px; letter-spacing: 0.08em; color: var(--text-muted); text-transform: uppercase; }
+    .kpi-value { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; margin-top: 4px; }
+    .kpi-sub { font-family: var(--mono); font-size: 10.5px; color: var(--text-secondary); margin-top: 3px; }
+
+    /* Telemetry Two-Column */
+    .telemetry-grid { display: grid; grid-template-columns: 0.95fr 1.25fr; gap: 20px; }
+    @media (max-width: 820px) { .telemetry-grid { grid-template-columns: 1fr; } }
+
+    .engine-stack { display: flex; flex-direction: column; gap: 12px; }
+    .engine-item {
+      background: var(--surface-elevated); border: 1px solid var(--border);
+      border-radius: 12px; padding: 12px 15px;
     }
-    .proof-title { font-size: 15px; font-weight: 600; color: #fff; margin-top: 3px; }
-    .proof-hash { font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: var(--muted); margin-top: 4px; }
+    .engine-top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 7px; }
+    .engine-name { font-size: 13px; font-weight: 500; color: var(--text); }
+    .engine-score { font-family: var(--mono); font-size: 12px; font-weight: 600; color: #34d399; }
+    .meter { width: 100%; height: 5px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); overflow: hidden; }
+    .meter-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #0ea5e9, #10b981); }
+
+    /* Cryptographic Audit Pipeline */
+    .audit-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px; }
+    @media (max-width: 760px) { .audit-grid { grid-template-columns: 1fr; } }
+    .audit-card {
+      background: rgba(16, 185, 129, 0.05); border: 1px solid rgba(16, 185, 129, 0.22);
+      border-radius: 14px; padding: 14px 16px;
+    }
+    .audit-step-label { font-family: var(--mono); font-size: 10px; color: #34d399; letter-spacing: 0.07em; text-transform: uppercase; }
+    .audit-step-title { font-size: 13.5px; font-weight: 600; color: var(--text); margin-top: 4px; }
+    .audit-step-meta { font-family: var(--mono); font-size: 11px; color: var(--text-secondary); margin-top: 4px; }
+
+    .meta-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    .meta-box {
+      background: var(--surface-elevated); border: 1px solid var(--border);
+      border-radius: 12px; padding: 13px 15px;
+    }
+    .meta-k { font-family: var(--mono); font-size: 10px; color: var(--text-muted); letter-spacing: 0.08em; text-transform: uppercase; }
+    .meta-v { font-family: var(--mono); font-size: 12px; color: var(--text); margin-top: 5px; word-break: break-all; }
+
+    /* Verified Portfolio Cards */
+    .portfolio-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 12px; }
+    .portfolio-card {
+      display: flex; align-items: center; justify-content: space-between; gap: 14px;
+      background: var(--surface-elevated); border: 1px solid var(--border);
+      border-radius: 14px; padding: 15px 17px; transition: border-color 0.15s;
+    }
+    .portfolio-card:hover { border-color: rgba(56, 189, 248, 0.35); }
+    .p-type { font-family: var(--mono); font-size: 10px; font-weight: 600; letter-spacing: 0.08em; color: var(--accent); text-transform: uppercase; }
+    .p-title { font-size: 14.5px; font-weight: 600; color: var(--text); margin-top: 3px; }
+    .p-digest { font-family: var(--mono); font-size: 10.5px; color: var(--text-muted); margin-top: 4px; }
+
+    /* Buttons & Inputs */
     .btn {
-      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-      padding: 9px 14px; border-radius: 10px; font-size: 12.5px; font-weight: 600;
-      text-decoration: none; cursor: pointer; border: 1px solid rgba(255, 255, 255, 0.16);
-      background: rgba(255, 255, 255, 0.06); color: #fff; transition: background 0.15s;
+      display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+      padding: 9px 15px; border-radius: 10px; font-size: 12.5px; font-weight: 600;
+      text-decoration: none; cursor: pointer; border: 1px solid var(--border-strong);
+      background: var(--surface-elevated); color: var(--text); transition: all 0.15s;
     }
-    .btn:hover { background: rgba(255, 255, 255, 0.13); }
-    .btn-primary { background: #fff; color: #000; border-color: #fff; }
-    .btn-primary:hover { background: #e4e4e7; }
+    .btn:hover { background: rgba(255, 255, 255, 0.09); border-color: rgba(255, 255, 255, 0.25); }
+    .btn-primary { background: #f8fafc; color: #090d16; border-color: #f8fafc; }
+    .btn-primary:hover { background: #e2e8f0; }
+
     textarea {
-      width: 100%; background: var(--surface-2); color: #fff;
-      border: 1px solid var(--border); border-radius: 12px; padding: 12px;
-      font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; resize: vertical;
+      width: 100%; background: var(--surface-elevated); color: var(--text);
+      border: 1px solid var(--border-strong); border-radius: 12px; padding: 13px;
+      font-family: var(--mono); font-size: 11.5px; resize: vertical; line-height: 1.5;
     }
+    textarea:focus { outline: none; border-color: var(--accent); }
     .error-banner {
-      background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.35);
-      color: #fca5a5; padding: 16px; border-radius: 14px; font-size: 13.5px;
+      background: rgba(244, 63, 94, 0.1); border: 1px solid rgba(244, 63, 94, 0.35);
+      color: #fda4af; padding: 15px 18px; border-radius: 14px; font-size: 13px; line-height: 1.5;
     }
-    .audit-step {
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 10px 14px; border-radius: 10px; background: rgba(16, 185, 129, 0.06);
-      border: 1px solid rgba(16, 185, 129, 0.22); font-family: ui-monospace, Menlo, monospace; font-size: 11.5px;
+    details.auditor-drawer summary {
+      list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between;
+      font-size: 12.5px; font-weight: 600; color: var(--text-secondary);
     }
+    details.auditor-drawer summary::-webkit-details-marker { display: none; }
   </style>
 </head>
 <body>
-  <div class="container">
-    <div class="topbar">
-      <div class="brand"><span class="brand-emblem"></span>TRUSTKEY SOVEREIGN PASSPORT AUTHORITY</div>
-      <div id="statusBadge" class="pill-verified">CRYPTOGRAPHIC AUDIT IN PROGRESS…</div>
-    </div>
-    <div id="appRoot"></div>
+  <div class="shell">
+    <header class="nav-bar">
+      <div class="brand-lockup">
+        <div class="brand-mark">TK</div>
+        <div>
+          <div class="brand-title">TRUSTKEY PROTOCOL</div>
+          <div class="brand-sub">did:web:app9013598020.tgcloud.ai · W3C VC 2.0</div>
+        </div>
+      </div>
+      <div class="status-cluster">
+        <span id="latencyChip" class="latency-chip">WEBCRYPTO READY</span>
+        <div id="statusBadge" class="status-pill"><span class="status-dot"></span><span>VERIFYING PROOF…</span></div>
+      </div>
+    </header>
+    <main id="appRoot" style="display:flex;flex-direction:column;gap:20px;"></main>
   </div>
-  <script type="module" src="/verify.js">
-    
-
-</script>
+  <script type="module" src="/verify.js"></script>
 </body>
 </html>

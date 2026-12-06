@@ -99,62 +99,73 @@ function embedLsbWatermarkInCanvas(ctx, width, height, watermarkText) {
   ctx.putImageData(imgData, 0, 0);
 }
 
-async function renderSvgToPngBlob(svgMarkup, scale = 2) {
-  // Parse via DOMParser as text/html -> extract <svg> -> serialize with XMLSerializer so WebKit ALWAYS gets 100% valid XML
-  const doc = new DOMParser().parseFromString(String(svgMarkup || ''), 'text/html');
-  const svgEl = doc.querySelector('svg');
-  if (!svgEl) throw new Error('Passport SVG element missing');
+async function renderSvgToPngBlob(svgMarkup, scale = 1.5) {
+  const baseW = 920;
+  const baseH = 1120;
+  const targetW = Math.round(baseW * scale);
+  const targetH = Math.round(baseH * scale);
 
-  // Extract signed QR verification token from the passport SVG text/path context if available
-  const rawStr = String(svgMarkup || '');
-  const qMatch = rawStr.match(/verify\.html#q=([A-Za-z0-9_.-]+)/);
-  const qToken = qMatch ? qMatch[1] : '';
+  // Extract the signed #q=<payload>.<sig> token from data-verify-url on the root <svg>
+  const urlMatch = String(svgMarkup || '').match(/data-verify-url="([^"]+)"/i);
+  const verifyUrl = urlMatch ? urlMatch[1].replace(/&amp;/g, '&') : '';
+  const qMatch = verifyUrl.match(/#q=([A-Za-z0-9_.-]+)/);
+  const qPayload = qMatch ? `TKLSB1:${qMatch[1]}` : '';
 
-  // Remove <metadata> custom namespace node before rasterization so WebKit never rejects custom XML prefixes
-  const metaEl = svgEl.querySelector('metadata');
-  if (metaEl) metaEl.remove();
-  svgEl.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-  svgEl.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
+  const sizedSvg = String(svgMarkup || '').replace(/<svg\b([^>]*)>/i, (full, attrs) => {
+    const cleaned = attrs
+      .replace(/\bwidth\s*=\s*["'][^"']*["']/gi, '')
+      .replace(/\bheight\s*=\s*["'][^"']*["']/gi, '');
+    return `<svg${cleaned} width="${targetW}" height="${targetH}">`;
+  });
 
-  const serializedSvg = new XMLSerializer().serializeToString(svgEl);
-  const sizedSvg = String(serializedSvg || '').replace(/<svg\b([^>]*)>/i, (full, attrs) => {
-      const cleaned = attrs.replace(/\bwidth\s*=\s*["'][^"']*["']/gi, '').replace(/\bheight\s*=\s*["'][^"']*["']/gi, '');
-      return `<svg${cleaned} width="${Math.round(920 * scale)}" height="${Math.round(1120 * scale)}">`;
-    });
-    const svgBlob = new Blob([sizedSvg], { type: 'image/svg+xml;charset=utf-8' });
+  const svgBlob = new Blob([sizedSvg], { type: 'image/svg+xml;charset=utf-8' });
   const url = URL.createObjectURL(svgBlob);
-
   try {
-    const img = new Image();
-    img.decoding = 'async';
-    await new Promise((resolve, reject) => {
-      img.onload = resolve;
-      img.onerror = () => reject(new Error('Browser failed to render normalized passport SVG'));
-      img.src = url;
+    const img = await new Promise((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = reject;
+      i.src = url;
     });
-
-    const w = 920;
-    const h = 1120;
     const canvas = document.createElement('canvas');
-    canvas.width = w * scale;
-    canvas.height = h * scale;
-    const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#070b14';
+    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.drawImage(img, 0, 0, targetW, targetH);
 
-    // Embed invisible LSB cryptographic watermark into the PNG pixel matrix
-    if (qToken) {
-      embedLsbWatermarkInCanvas(ctx, canvas.width, canvas.height, qToken);
+    // Embed TKLSB1:<qToken>\0 into blue channel LSB across rows y=44..55, x=120..(width-120)
+    // matching extractLsbWatermarkFromPng in dist/verify.js
+    if (qPayload) {
+      const imgData = ctx.getImageData(0, 0, targetW, targetH);
+      const data = imgData.data;
+      const rawBytes = new TextEncoder().encode(qPayload);
+      const bytes = new Uint8Array(rawBytes.length + 1);
+      bytes.set(rawBytes, 0);
+      bytes[rawBytes.length] = 0;
+
+      let byteIdx = 0;
+      let bitIdx = 7;
+      for (let y = 44; y < 56 && byteIdx < bytes.length; y++) {
+        for (let x = 120; x < targetW - 120 && byteIdx < bytes.length; x++) {
+          const p = (y * targetW + x) * 4;
+          if (data[p + 3] < 250) continue;
+          const bit = (bytes[byteIdx] >> bitIdx) & 1;
+          data[p + 2] = (data[p + 2] & 0xfe) | bit;
+          bitIdx--;
+          if (bitIdx < 0) {
+            bitIdx = 7;
+            byteIdx++;
+          }
+        }
+      }
+      ctx.putImageData(imgData, 0, 0);
     }
 
-    return await new Promise((resolve, reject) => {
-      canvas.toBlob((blob) => {
-        if (blob) resolve(blob);
-        else reject(new Error('PNG encoding returned empty blob'));
-      }, 'image/png');
-    });
+    return await new Promise((resolve) => canvas.toBlob(resolve, 'image/png', 1.0));
   } finally {
     URL.revokeObjectURL(url);
   }
