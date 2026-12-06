@@ -149,6 +149,19 @@
     </div>
     <div id="appRoot"></div>
   </div>
-  <script type="module" src="/verify.js"></script>
+  <script type="module" src="/verify.js">
+    // Auto-resolve short QR URL (#id=<telegramId>) via public lookup
+    const idMatch = (window.location.hash || '').match(/[#&]id=(\d+)/);
+    if (idMatch && !window.location.hash.includes('q=') && !window.location.hash.includes('passport=')) {
+      const targetId = idMatch[1];
+      const inputEl = document.querySelector('input, textarea');
+      if (inputEl) inputEl.value = targetId;
+      setTimeout(() => {
+        const verifyBtn = Array.from(document.querySelectorAll('button')).find((b) => /verify|lookup|search/i.test(b.textContent || ''));
+        if (verifyBtn) verifyBtn.click();
+      }, 250);
+    }
+
+</script>
 </body>
 </html>

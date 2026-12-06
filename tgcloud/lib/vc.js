@@ -379,7 +379,7 @@ async function createCompactQrVerificationUrl(entity, vector, merkleRoot, pqcRoo
   const sigBuf = await crypto.subtle.sign('Ed25519', keySet.ed25519PrivateKey, msg);
   const sigB64 = bytesToBase64Url(new Uint8Array(sigBuf));
 
-  return `${PUBLIC_WEB_ORIGIN}#q=${payloadB64}.${sigB64}`;
+  return `${PUBLIC_WEB_ORIGIN}#id=${Number(entity.telegramId)}`;
 }
 
 function formatExecutiveAnchorSeal(input) {
@@ -771,10 +771,11 @@ export async function renderProofPackSvg({
   <g transform="translate(568, 484)">
     <rect width="296" height="346" rx="22" fill="rgba(255,255,255,0.025)" stroke="${pal.rim}" stroke-width="1"/>
     <text x="148" y="32" fill="#9ca3af" font-family="'Helvetica Neue', Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="2" text-anchor="middle">OPEN-WEB VERIFICATION</text>
-    <rect x="42" y="54" width="212" height="212" rx="18" fill="#ffffff"/>
-    <g transform="translate(56, 68)">
-      <path d="${qr.svgPath}" fill="#000000" shape-rendering="crispEdges"/>
-    </g>
+    <rect x="40" y="52" width="216" height="216" rx="16" fill="#ffffff"/>
+    <svg x="54" y="66" width="188" height="188" viewBox="-4 -4 ${qr.size + 8} ${qr.size + 8}" shape-rendering="crispEdges">
+      <rect x="-4" y="-4" width="${qr.size + 8}" height="${qr.size + 8}" fill="#ffffff"/>
+      <path d="${qr.svgPath}" fill="#000000"/>
+    </svg>
     <text x="148" y="294" fill="${pal.accent}" font-family="'Helvetica Neue', Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="1.5" text-anchor="middle">SCAN WITH ANY CAMERA</text>
     <text x="148" y="314" fill="#9ca3af" font-family="'Menlo', 'DejaVu Sans Mono', monospace" font-size="9" text-anchor="middle">ZERO LOGIN · ED25519 + ML-DSA-65</text>
   </g>
