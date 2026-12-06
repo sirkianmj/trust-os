@@ -268,9 +268,7 @@ export default async function (input = {}, ctx = {}) {
 
     try {
       if (typeof input.pngBase64 === 'string' && input.pngBase64.length > 100) {
-        const bin = atob(input.pngBase64);
-        const pngBytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) pngBytes[i] = bin.charCodeAt(i);
+        const pngBytes = new Uint8Array(Buffer.from(input.pngBase64, 'base64'));
 
         await api.sendPhoto({
           chat_id: tgUser.id,
