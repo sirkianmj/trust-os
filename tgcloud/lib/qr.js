@@ -4,7 +4,7 @@ import { QRCode } from './qr_bundle.js';
 
 export function generateQrMatrix(text) {
   const qr = QRCode.create(String(text || ''), {
-    errorCorrectionLevel: 'M',
+    errorCorrectionLevel: 'L',
   });
   const size = qr.modules.size;
   const data = qr.modules.data;
