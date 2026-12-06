@@ -379,7 +379,7 @@ async function createCompactQrVerificationUrl(entity, vector, merkleRoot, pqcRoo
   const sigBuf = await crypto.subtle.sign('Ed25519', keySet.ed25519PrivateKey, msg);
   const sigB64 = bytesToBase64Url(new Uint8Array(sigBuf));
 
-  return `${PUBLIC_WEB_ORIGIN}#id=${Number(entity.telegramId)}`;
+  return `${PUBLIC_WEB_ORIGIN}#q=${payloadB64}.${sigB64}`;
 }
 
 function formatExecutiveAnchorSeal(input) {
