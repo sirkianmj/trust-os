@@ -267,33 +267,13 @@ export default async function (input = {}, ctx = {}) {
       : undefined;
 
     try {
-      if (typeof input.pngBase64 === 'string' && input.pngBase64.length > 100) {
-        const pngBytes = new Uint8Array(Buffer.from(input.pngBase64, 'base64'));
-
-        await api.sendPhoto({
-          chat_id: tgUser.id,
-          photo: new InputFile(pngBytes, `trustkey-passport-${entity.telegramId}.png`),
-          caption,
-          parse_mode: 'HTML',
-          reply_markup: replyMarkup,
-        });
-
-        if (input.asDocument) {
-          await api.sendDocument({
-            chat_id: tgUser.id,
-            document: new InputFile(pngBytes, `trustkey-passport-${entity.telegramId}-HD.png`),
-            caption: 'Uncompressed Retina PNG · Embedded Portrait & LSB Cryptographic Watermark',
-          });
-        }
-      } else {
-        await api.sendMessage({
+      await api.sendMessage({
           chat_id: tgUser.id,
           text: caption,
           parse_mode: 'HTML',
           disable_web_page_preview: true,
           reply_markup: replyMarkup,
         });
-      }
     } catch (tgErr) {
       throw new EndpointError('Telegram delivery error: ' + (tgErr?.description || tgErr?.message || String(tgErr)));
     }

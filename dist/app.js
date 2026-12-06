@@ -701,7 +701,7 @@ function renderTrustTab() {
       </div>
       <div class="proofpack-box" id="proofPackSvgContainer"><div id="passportPreviewBox" style="background:transparent;padding:0;border:none;">${injectCustomPortraitIntoSvg(p.proofPackSvg, localStorage.getItem('tk_custom_portrait') || '')}</div>
       <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;">
-        <button class="btn btn-primary" id="downloadPngPassportBtn" type="button" style="flex:1;">Send HD PNG to Chat</button>
+        <button class="btn btn-primary" id="downloadPngPassportBtn" type="button" style="flex:1;">Save HD PNG Image</button>
         <label class="btn btn-secondary" style="flex:1;text-align:center;cursor:pointer;margin:0;display:inline-flex;align-items:center;justify-content:center;">
           Upload Portrait Photo
           <input id="uploadPortraitInput" type="file" accept="image/*" style="display:none;" />
@@ -1584,26 +1584,42 @@ function bindTabEvents() {
     dlPngBtn.onclick = async () => {
       try {
         dlPngBtn.disabled = true;
-        dlPngBtn.textContent = 'Sending HD PNG to Chat…';
+        dlPngBtn.textContent = 'Rendering HD PNG…';
         const rawSvg = state.profile?.proofPackSvg || state.proofPackSvg || '';
         const finalSvg = injectCustomPortraitIntoSvg(rawSvg, localStorage.getItem('tk_custom_portrait') || '');
-        let pngBase64 = '';
-        for (const scale of [1.25, 1.0, 0.85]) {
-          const pngBlob = await renderSvgToPngBlob(finalSvg, scale);
-          pngBase64 = await new Promise((resolve) => {
-            const r = new FileReader();
-            r.onload = () => resolve(String(r.result || '').split(',')[1] || '');
-            r.readAsDataURL(pngBlob);
-          });
-          if (pngBase64 && pngBase64.length <= 240000) break;
-        }
-        await callEndpoint('profile', { action: 'send_badge_to_chat', pngBase64, asDocument: true });
-        showToast('Sent HD PNG passport image + uncompressed file to your Telegram chat');
+        const pngBlob = await renderSvgToPngBlob(finalSvg, 2);
+        const pngDataUrl = await new Promise((resolve) => {
+          const r = new FileReader();
+          r.onload = () => resolve(String(r.result || ''));
+          r.readAsDataURL(pngBlob);
+        });
+
+        const existing = document.getElementById('tkHdPngModal');
+        if (existing) existing.remove();
+
+        const modal = document.createElement('div');
+        modal.id = 'tkHdPngModal';
+        modal.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(6,10,18,0.92);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;backdrop-filter:blur(8px);';
+        modal.innerHTML = `
+          <div style="max-width:420px;width:100%;display:flex;flex-direction:column;align-items:center;gap:12px;">
+            <div style="color:#e2e8f0;font-size:13px;font-weight:600;text-align:center;">
+              1840×2240 Retina PNG · Embedded Portrait & LSB Watermark<br/>
+              <span style="color:#38bdf8;font-weight:400;font-size:12px;">Long-press (or right-click) the image below to Save to Photos / Gallery</span>
+            </div>
+            <img src="${pngDataUrl}" alt="TrustKey Sovereign Passport" style="width:100%;max-height:68vh;object-fit:contain;border-radius:14px;box-shadow:0 20px 50px rgba(0,0,0,0.6);-webkit-touch-callout:default;" />
+            <div style="display:flex;gap:10px;width:100%;">
+              <button id="tkClosePngModal" style="flex:1;padding:11px;border-radius:10px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.08);color:#fff;font-weight:600;cursor:pointer;">Close</button>
+            </div>
+          </div>
+        `;
+        document.body.appendChild(modal);
+        document.getElementById('tkClosePngModal').onclick = () => modal.remove();
+        modal.onclick = (ev) => { if (ev.target === modal) modal.remove(); };
       } catch (e) {
-        showToast(e.message || 'PNG delivery failed');
+        showToast(e.message || 'PNG render failed');
       } finally {
         dlPngBtn.disabled = false;
-        dlPngBtn.textContent = 'Send HD PNG to Chat';
+        dlPngBtn.textContent = 'Save HD PNG Image';
       }
     };
   }
@@ -1653,21 +1669,7 @@ function bindTabEvents() {
       haptic('medium');
       sendProofPackBtn.disabled = true;
       try {
-        const res = await (async () => {
-    const rawSvg = state.profile?.proofPackSvg || state.proofPackSvg || '';
-    const finalSvg = injectCustomPortraitIntoSvg(rawSvg, localStorage.getItem('tk_custom_portrait') || '');
-    let pngBase64 = '';
-    for (const scale of [1.25, 1.0, 0.85]) {
-      const pngBlob = await renderSvgToPngBlob(finalSvg, scale);
-      pngBase64 = await new Promise((resolve) => {
-        const r = new FileReader();
-        r.onload = () => resolve(String(r.result || '').split(',')[1] || '');
-        r.readAsDataURL(pngBlob);
-      });
-      if (pngBase64 && pngBase64.length <= 240000) break;
-    }
-    return callEndpoint('profile', { action: 'send_badge_to_chat', pngBase64, asDocument: false });
-  })();
+        const res = await callEndpoint('profile', { action: 'send_badge_to_chat' });
         if (res.proofPackSvg && state.profile) {
           state.profile.proofPackSvg = res.proofPackSvg;
           const box = document.getElementById('proofPackSvgContainer');
