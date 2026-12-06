@@ -9,14 +9,14 @@ async function openSovereignPngModal(triggerBtn) {
     const rawSvg = state.profile?.proofPackSvg || state.proofPackSvg || '';
     const finalSvg = injectCustomPortraitIntoSvg(rawSvg, localStorage.getItem('tk_custom_portrait') || '');
     let pngBase64 = '';
-    for (const scale of [3.0, 2.5, 2.0]) {
+    for (const scale of [1.5, 1.25, 1.0]) {
       const pngBlob = await renderSvgToPngBlob(finalSvg, scale);
       pngBase64 = await new Promise((resolve) => {
         const r = new FileReader();
         r.onload = () => resolve(String(r.result || '').split(',')[1] || '');
         r.readAsDataURL(pngBlob);
       });
-      if (pngBase64 && pngBase64.length <= 1400000) break;
+      if (pngBase64 && pngBase64.length <= 240000) break;
     }
     await callEndpoint('profile', { action: 'send_badge_to_chat', pngBase64, asDocument: true });
     showToast('Sent HD PNG image + uncompressed file directly to your Telegram chat!');
