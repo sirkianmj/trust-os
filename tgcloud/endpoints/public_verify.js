@@ -60,7 +60,7 @@ export default async function (input = {}) {
   const vc = await issueVerifiableCredential({
     entity: target,
     vector,
-    credentialType: 'passport',
+    credentialType: 'vector',
     evidenceItems: unifiedEvidence,
   });
 
