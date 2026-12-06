@@ -222,15 +222,11 @@ async function verifyFullSdJwt(sdJwt) {
 
   const edOk = await crypto.subtle.verify('Ed25519', pubKey, b64UrlToBytes(sigEnv.ed25519), msg);
   const mldsaMod = await import('/mldsa-verifier.js');
+  const mlDsaInst = mldsaMod.ml_dsa65 || mldsaMod.default?.ml_dsa65;
   const verifyMlDsa65 =
+    (mlDsaInst && typeof mlDsaInst.verify === 'function' ? mlDsaInst.verify.bind(mlDsaInst) : null) ||
     mldsaMod.verifyMlDsa65 ||
-    mldsaMod.verifyMlDsaSignature ||
-    mldsaMod.verifyPqcSignature ||
-    mldsaMod.verifyMlDsa ||
-    Object.values(mldsaMod).find((fn) => typeof fn === 'function') ||
-    (mldsaMod.default && typeof mldsaMod.default === 'object'
-      ? Object.values(mldsaMod.default).find((fn) => typeof fn === 'function')
-      : mldsaMod.default);
+    mldsaMod.default?.verifyMlDsa65;
   if (typeof verifyMlDsa65 !== 'function') throw new Error('ML-DSA-65 verifier export unavailable');
   const pqcOk = verifyMlDsa65(
     b64UrlToBytes(sigEnv.mldsa65),
