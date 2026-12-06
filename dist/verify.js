@@ -342,19 +342,10 @@ async function boot() {
   if (idParam && !qToken && !passportBundle) {
     try {
       let data = null;
-      for (const epUrl of ['/endpoints/public_verify', '/api/endpoints/public_verify']) {
-        try {
-          const res = await fetch(epUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ query: idParam, telegramId: Number(idParam) }),
-          });
-          if (res.ok) {
-            const json = await res.json();
-            data = json?.result || json?.data || json;
-            if (data && (data.sdJwt || data.subject)) break;
-          }
-        } catch {}
+      const res = await fetch(`/dossiers/${encodeURIComponent(idParam)}.json?t=${Date.now()}`, { cache: 'no-store' }).catch(() => null);
+      if (res && res.ok) {
+        const json = await res.json();
+        data = json?.result || json?.data || json;
       }
 
       if (!data && window.Telegram?.WebApp?.Serverless?.call) {
@@ -402,7 +393,6 @@ async function boot() {
       return;
     }
   }
-
 
   if (qToken) {
     try {
@@ -643,14 +633,14 @@ async function boot() {
             <div class="hero-id">
               <div class="monogram">${esc(initial)}</div>
               <div>
-                <div class="role-kicker">${esc(subj.customTitle || 'W3C VC 2.0 SOVEREIGN PASSPORT')}</div>
+                <div class="role-kicker">${esc(subj.customTitle || bundle.meta?.tier || "W3C VC 2.0 SOVEREIGN PASSPORT")} · CLASS ${esc(bundle.meta?.level || 1)}</div>
                 <div class="holder-name">${esc(holderName)}</div>
                 <div class="holder-sub">${esc(subj.id)}</div>
               </div>
             </div>
             <div class="hero-metrics">
               <div class="metric-pill"><span>TRUST INDEX</span><strong style="color:#34d399;">${composite}%</strong></div>
-              <div class="metric-pill"><span>FAME POINTS</span><strong>${Number(d.famePoints || 0).toLocaleString()}</strong></div>
+              <div class="metric-pill"><span>FAME POINTS</span><strong>${Number(d.famePoints ?? bundle.meta?.famePoints ?? 0).toLocaleString()}</strong></div><div class="metric-pill"><span>ACTIVE VOUCHES</span><strong style="color:#38bdf8;">${Number(bundle.meta?.activeVouchesCount ?? 0)}</strong></div>
             </div>
           </div>
         </div>
