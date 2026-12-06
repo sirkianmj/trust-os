@@ -1,3 +1,23 @@
+function pureBase64ToBytes(b64) {
+  const clean = String(b64 || '').replace(/[^A-Za-z0-9+/=]/g, '');
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const lookup = new Uint8Array(256);
+  for (let i = 0; i < chars.length; i++) lookup[chars.charCodeAt(i)] = i;
+  const pad = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
+  const outLen = ((clean.length * 3) >> 2) - pad;
+  const out = new Uint8Array(outLen);
+  let p = 0;
+  for (let i = 0; i < clean.length; i += 4) {
+    const c1 = lookup[clean.charCodeAt(i)];
+    const c2 = lookup[clean.charCodeAt(i + 1)];
+    const c3 = lookup[clean.charCodeAt(i + 2)];
+    const c4 = lookup[clean.charCodeAt(i + 3)];
+    out[p++] = (c1 << 2) | (c2 >> 4);
+    if (p < outLen) out[p++] = ((c2 & 15) << 4) | (c3 >> 2);
+    if (p < outLen) out[p++] = ((c3 & 3) << 6) | c4;
+  }
+  return out;
+}
 function escHtml(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
@@ -267,13 +287,31 @@ export default async function (input = {}, ctx = {}) {
       : undefined;
 
     try {
-      await api.sendMessage({
+      if (typeof input.pngBase64 === 'string' && input.pngBase64.length > 100) {
+        const pngBytes = pureBase64ToBytes(input.pngBase64);
+        await api.sendPhoto({
+          chat_id: tgUser.id,
+          photo: new InputFile(pngBytes, `trustkey-passport-${entity.telegramId}.png`),
+          caption,
+          parse_mode: 'HTML',
+          reply_markup: replyMarkup,
+        });
+        if (input.asDocument) {
+          await api.sendDocument({
+            chat_id: tgUser.id,
+            document: new InputFile(pngBytes, `trustkey-passport-${entity.telegramId}-HD.png`),
+            caption: 'Uncompressed Retina PNG · Embedded Portrait & LSB Cryptographic Watermark',
+          });
+        }
+      } else {
+        await api.sendMessage({
           chat_id: tgUser.id,
           text: caption,
           parse_mode: 'HTML',
           disable_web_page_preview: true,
           reply_markup: replyMarkup,
         });
+      }
     } catch (tgErr) {
       throw new EndpointError('Telegram delivery error: ' + (tgErr?.description || tgErr?.message || String(tgErr)));
     }

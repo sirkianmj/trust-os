@@ -4,66 +4,28 @@ async function openSovereignPngModal(triggerBtn) {
   try {
     if (triggerBtn) {
       triggerBtn.disabled = true;
-      triggerBtn.textContent = 'Rendering HD PNG…';
+      triggerBtn.textContent = 'Sending HD PNG to Chat…';
     }
     const rawSvg = state.profile?.proofPackSvg || state.proofPackSvg || '';
     const finalSvg = injectCustomPortraitIntoSvg(rawSvg, localStorage.getItem('tk_custom_portrait') || '');
-    const pngBlob = await renderSvgToPngBlob(finalSvg, 1.5);
-    const blobUrl = URL.createObjectURL(pngBlob);
-    const fileName = `trustkey-passport-${state.profile?.entity?.telegramId || 'verified'}.png`;
-
-    const existing = document.getElementById('tkHdPngModal');
-    if (existing) existing.remove();
-
-    const modal = document.createElement('div');
-    modal.id = 'tkHdPngModal';
-    modal.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(6,10,18,0.95);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;';
-    modal.innerHTML = `
-      <div style="max-width:420px;width:100%;display:flex;flex-direction:column;align-items:center;gap:12px;">
-        <div style="color:#e2e8f0;font-size:13px;font-weight:600;text-align:center;">
-          1380×1680 Retina PNG · Embedded Portrait & LSB Watermark<br/>
-          <span style="color:#38bdf8;font-weight:400;font-size:12px;">Press and hold the image below, then tap Save Image</span>
-        </div>
-        <img id="tkModalPassportImg" src="${blobUrl}" alt="TrustKey Sovereign Passport" style="width:100%;max-height:66vh;object-fit:contain;border-radius:14px;box-shadow:0 20px 50px rgba(0,0,0,0.65);user-select:none;-webkit-user-select:none;-webkit-touch-callout:default;" />
-        <div style="display:flex;gap:10px;width:100%;">
-          <button id="tkSharePngBtn" style="flex:1;padding:12px;border-radius:10px;border:none;background:#0ea5e9;color:#fff;font-weight:600;cursor:pointer;">Share / Save</button>
-          <button id="tkClosePngModal" style="flex:1;padding:12px;border-radius:10px;border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.1);color:#fff;font-weight:600;cursor:pointer;">Close</button>
-        </div>
-      </div>
-    `;
-    document.body.appendChild(modal);
-
-    const cleanup = () => {
-      modal.remove();
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
-    };
-    document.getElementById('tkClosePngModal').onclick = cleanup;
-    modal.onclick = (ev) => { if (ev.target === modal) cleanup(); };
-
-    document.getElementById('tkSharePngBtn').onclick = async () => {
-      try {
-        const file = new File([pngBlob], fileName, { type: 'image/png' });
-        if (navigator.canShare && navigator.canShare({ files: [file] })) {
-          await navigator.share({ files: [file], title: 'TrustKey Sovereign Digital Passport' });
-          return;
-        }
-      } catch (err) {
-        if (err?.name === 'AbortError') return;
-      }
-      const a = document.createElement('a');
-      a.href = blobUrl;
-      a.download = fileName;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      showToast('Press and hold the passport image above to save to Gallery');
-    };
+    let pngBase64 = '';
+    for (const scale of [1.25, 1.0, 0.85]) {
+      const pngBlob = await renderSvgToPngBlob(finalSvg, scale);
+      pngBase64 = await new Promise((resolve) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result || '').split(',')[1] || '');
+        r.readAsDataURL(pngBlob);
+      });
+      if (pngBase64 && pngBase64.length <= 240000) break;
+    }
+    await callEndpoint('profile', { action: 'send_badge_to_chat', pngBase64, asDocument: true });
+    showToast('Sent HD PNG image + uncompressed file directly to your Telegram chat!');
   } catch (e) {
-    alert('PNG Render Error: ' + (e?.message || String(e)));
+    showToast(e?.message || 'PNG delivery failed');
   } finally {
     if (triggerBtn) {
       triggerBtn.disabled = false;
-      triggerBtn.textContent = prevLabel || 'Save HD PNG Image';
+      triggerBtn.textContent = 'Send HD PNG to Chat';
     }
   }
 }
@@ -771,7 +733,7 @@ function renderTrustTab() {
       </div>
       <div class="proofpack-box" id="proofPackSvgContainer"><div id="passportPreviewBox" style="background:transparent;padding:0;border:none;">${injectCustomPortraitIntoSvg(p.proofPackSvg, localStorage.getItem('tk_custom_portrait') || '')}</div>
       <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;">
-        <button class="btn btn-primary" id="downloadPngPassportBtn" type="button" style="flex:1;">Save HD PNG Image</button>
+        <button class="btn btn-primary" id="downloadPngPassportBtn" type="button" style="flex:1;">Send HD PNG to Chat</button>
         <label class="btn btn-secondary" style="flex:1;text-align:center;cursor:pointer;margin:0;display:inline-flex;align-items:center;justify-content:center;">
           Upload Portrait Photo
           <input id="uploadPortraitInput" type="file" accept="image/*" style="display:none;" />
@@ -1955,7 +1917,7 @@ if (!window.__tkPngClickBound) {
     const btn = ev.target && ev.target.closest ? ev.target.closest('button') : null;
     if (!btn) return;
     const txt = (btn.textContent || '').trim();
-    if (txt === 'Save HD PNG Image' || txt === 'Download HD PNG') {
+    if (txt === 'Send HD PNG to Chat' || txt === 'Download HD PNG') {
       ev.preventDefault();
       ev.stopImmediatePropagation();
       openSovereignPngModal(btn);
