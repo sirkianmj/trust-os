@@ -701,7 +701,7 @@ function renderTrustTab() {
       </div>
       <div class="proofpack-box" id="proofPackSvgContainer"><div id="passportPreviewBox" style="background:transparent;padding:0;border:none;">${injectCustomPortraitIntoSvg(p.proofPackSvg, localStorage.getItem('tk_custom_portrait') || '')}</div>
       <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;">
-        <button class="btn btn-primary" id="downloadPngPassportBtn" type="button" style="flex:1;">Download HD PNG</button>
+        <button class="btn btn-primary" id="downloadPngPassportBtn" type="button" style="flex:1;">Send HD PNG to Chat</button>
         <label class="btn btn-secondary" style="flex:1;text-align:center;cursor:pointer;margin:0;display:inline-flex;align-items:center;justify-content:center;">
           Upload Portrait Photo
           <input id="uploadPortraitInput" type="file" accept="image/*" style="display:none;" />
@@ -1584,37 +1584,26 @@ function bindTabEvents() {
     dlPngBtn.onclick = async () => {
       try {
         dlPngBtn.disabled = true;
-        dlPngBtn.textContent = 'Generating 1840×2240 PNG…';
+        dlPngBtn.textContent = 'Sending HD PNG to Chat…';
         const rawSvg = state.profile?.proofPackSvg || state.proofPackSvg || '';
         const finalSvg = injectCustomPortraitIntoSvg(rawSvg, localStorage.getItem('tk_custom_portrait') || '');
-        const pngBlob = await renderSvgToPngBlob(finalSvg, 2);
-        const fileName = `trustkey-passport-${state.profile?.entity?.telegramId || 'verified'}.png`;
-        const file = new File([pngBlob], fileName, { type: 'image/png' });
-
-        if (navigator.canShare && navigator.canShare({ files: [file] })) {
-          await navigator.share({
-            files: [file],
-            title: 'TrustKey Sovereign Digital Passport',
+        let pngBase64 = '';
+        for (const scale of [1.25, 1.0, 0.85]) {
+          const pngBlob = await renderSvgToPngBlob(finalSvg, scale);
+          pngBase64 = await new Promise((resolve) => {
+            const r = new FileReader();
+            r.onload = () => resolve(String(r.result || '').split(',')[1] || '');
+            r.readAsDataURL(pngBlob);
           });
-          showToast('Shared 1840×2240 Retina PNG passport');
-        } else {
-          const dlUrl = URL.createObjectURL(pngBlob);
-          const a = document.createElement('a');
-          a.href = dlUrl;
-          a.download = fileName;
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          setTimeout(() => URL.revokeObjectURL(dlUrl), 4000);
-          showToast('Downloaded 1840×2240 Retina PNG passport');
+          if (pngBase64 && pngBase64.length <= 240000) break;
         }
+        await callEndpoint('profile', { action: 'send_badge_to_chat', pngBase64, asDocument: true });
+        showToast('Sent HD PNG passport image + uncompressed file to your Telegram chat');
       } catch (e) {
-        if (e?.name !== 'AbortError') {
-          showToast(e.message || 'PNG export failed');
-        }
+        showToast(e.message || 'PNG delivery failed');
       } finally {
         dlPngBtn.disabled = false;
-        dlPngBtn.textContent = 'Download HD PNG';
+        dlPngBtn.textContent = 'Send HD PNG to Chat';
       }
     };
   }
@@ -1664,7 +1653,21 @@ function bindTabEvents() {
       haptic('medium');
       sendProofPackBtn.disabled = true;
       try {
-        const res = await callEndpoint('profile', { action: 'send_badge_to_chat' });
+        const res = await (async () => {
+    const rawSvg = state.profile?.proofPackSvg || state.proofPackSvg || '';
+    const finalSvg = injectCustomPortraitIntoSvg(rawSvg, localStorage.getItem('tk_custom_portrait') || '');
+    let pngBase64 = '';
+    for (const scale of [1.25, 1.0, 0.85]) {
+      const pngBlob = await renderSvgToPngBlob(finalSvg, scale);
+      pngBase64 = await new Promise((resolve) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result || '').split(',')[1] || '');
+        r.readAsDataURL(pngBlob);
+      });
+      if (pngBase64 && pngBase64.length <= 240000) break;
+    }
+    return callEndpoint('profile', { action: 'send_badge_to_chat', pngBase64, asDocument: false });
+  })();
         if (res.proofPackSvg && state.profile) {
           state.profile.proofPackSvg = res.proofPackSvg;
           const box = document.getElementById('proofPackSvgContainer');

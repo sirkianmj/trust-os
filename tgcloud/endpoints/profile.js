@@ -267,13 +267,35 @@ export default async function (input = {}, ctx = {}) {
       : undefined;
 
     try {
-      await api.sendMessage({
-        chat_id: tgUser.id,
-        text: caption,
-        parse_mode: 'HTML',
-        disable_web_page_preview: true,
-        reply_markup: replyMarkup,
-      });
+      if (typeof input.pngBase64 === 'string' && input.pngBase64.length > 100) {
+        const bin = atob(input.pngBase64);
+        const pngBytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) pngBytes[i] = bin.charCodeAt(i);
+
+        await api.sendPhoto({
+          chat_id: tgUser.id,
+          photo: new InputFile(pngBytes, `trustkey-passport-${entity.telegramId}.png`),
+          caption,
+          parse_mode: 'HTML',
+          reply_markup: replyMarkup,
+        });
+
+        if (input.asDocument) {
+          await api.sendDocument({
+            chat_id: tgUser.id,
+            document: new InputFile(pngBytes, `trustkey-passport-${entity.telegramId}-HD.png`),
+            caption: 'Uncompressed Retina PNG · Embedded Portrait & LSB Cryptographic Watermark',
+          });
+        }
+      } else {
+        await api.sendMessage({
+          chat_id: tgUser.id,
+          text: caption,
+          parse_mode: 'HTML',
+          disable_web_page_preview: true,
+          reply_markup: replyMarkup,
+        });
+      }
     } catch (tgErr) {
       throw new EndpointError('Telegram delivery error: ' + (tgErr?.description || tgErr?.message || String(tgErr)));
     }
