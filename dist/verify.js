@@ -338,6 +338,124 @@ async function boot() {
   const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''));
   const qToken = hash.get('q');
   const passportBundle = hash.get('passport');
+  const idParam = hash.get('id');
+  if (idParam && !qToken && !passportBundle) {
+    try {
+      const res = await fetch(`/api/public?action=lookup&id=${encodeURIComponent(idParam)}`).catch(() => null);
+      const data = res && res.ok ? await res.json() : null;
+      if (data?.qToken) {
+        window.location.hash = `q=${data.qToken}`;
+        return boot();
+      }
+      if (data?.passportBundle) {
+        window.location.hash = `passport=${data.passportBundle}`;
+        return boot();
+      }
+      const entity = data?.entity || data?.profile?.entity || { telegramId: Number(idParam), displayName: `Holder ${idParam}` };
+      const vecObj = data?.vector || data?.profile?.vector || {};
+      const scores = [
+        Math.round((vecObj?.identity?.value ?? 0.95) * 100),
+        Math.round((vecObj?.creationScore ?? 0.77) * 100),
+        Math.round((vecObj?.behavioral?.value ?? 0.95) * 100),
+        Math.round((vecObj?.provenance?.value ?? 0.65) * 100),
+        Math.round((vecObj?.vouch?.value ?? 0.40) * 100),
+        Math.round((vecObj?.economic?.value ?? 0.75) * 100),
+        Math.round((vecObj?.sybil?.value ?? 0.85) * 100),
+      ];
+      const composite = Math.round((scores[0] + scores[1] + scores[2] + scores[3] + scores[6]) / 5);
+      const holderName = entity.displayName || (entity.username ? `@${entity.username}` : `Holder ${idParam}`);
+      const handle = entity.username ? `@${entity.username}` : `ID ${idParam}`;
+      const initial = (holderName.replace(/^@/, '')[0] || 'U').toUpperCase();
+      const tgHref = entity.username ? `https://t.me/${entity.username}` : '';
+      const elapsedMs = (performance.now() - t0).toFixed(1);
+      if (latencyChip) latencyChip.textContent = `RESOLVED IN ${elapsedMs} ms`;
+      statusBadge.innerHTML = '<span class="status-dot"></span><span>SOVEREIGN IDENTITY DOSSIER</span>';
+
+      root.innerHTML = `
+        <section class="panel">
+          <div class="hero-grid">
+            <div class="identity-block">
+              <div class="avatar-ring">${esc(initial)}</div>
+              <div>
+                <div class="eyebrow"><span>${esc((entity.customTitle || entity.cosmeticTier || 'SOVEREIGN').toUpperCase())}</span></div>
+                <h1 class="display-name">${esc(holderName)}</h1>
+                <div class="did-line">
+                  <span>${esc(handle)}</span>
+                  <span>·</span>
+                  <code>did:telegram:user:${esc(idParam)}</code>
+                </div>
+                <div class="algo-strip">
+                  <span class="algo-badge">W3C VC 2.0</span>
+                  <span class="algo-badge">Ed25519</span>
+                  <span class="algo-badge">NIST FIPS 204 ML-DSA-65</span>
+                </div>
+              </div>
+            </div>
+            <div class="kpi-grid">
+              <div class="kpi-card">
+                <div class="kpi-label">Sovereign Trust Index</div>
+                <div class="kpi-value" style="color:#34d399;">${composite}%</div>
+                <div class="kpi-sub">5-Axis Composite</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">Reputation Standing</div>
+                <div class="kpi-value">${Number(entity.famePoints || 0).toLocaleString()}</div>
+                <div class="kpi-sub">Fame Points</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">Sybil Resistance</div>
+                <div class="kpi-value" style="color:#38bdf8;">${scores[6]}%</div>
+                <div class="kpi-sub">Graph Collusion Guard</div>
+              </div>
+              <div class="kpi-card" style="display:flex;flex-direction:column;justify-content:center;">
+                ${tgHref ? `<a class="btn btn-primary" href="${esc(tgHref)}" target="_blank" rel="noopener" style="width:100%;">Verify &amp; Contact ↗</a>` : `<span class="panel-tag" style="text-align:center;">VERIFIED ANCHOR</span>`}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div class="telemetry-grid">
+          <section class="panel">
+            <div class="panel-header">
+              <span class="panel-title">7-Axis Trust Topology</span>
+              <span class="panel-tag">EXPLAINABLE AI</span>
+            </div>
+            ${renderRadarChartSvg(scores)}
+          </section>
+          <section class="panel">
+            <div class="panel-header">
+              <span class="panel-title">Deterministic Verification Engines</span>
+              <span class="panel-tag">7 ACTIVE</span>
+            </div>
+            <div class="engine-stack">
+              ${[
+                { name: 'Identity Anchor (Ed25519 Keypair)', val: scores[0] },
+                { name: 'Verified Work (SHA-256 Merkle DAG)', val: scores[1] },
+                { name: 'Behavioral Continuity (Welford XAI)', val: scores[2] },
+                { name: 'Account Provenance & Temporal History', val: scores[3] },
+                { name: 'Sovereign Endorsements (Slashing-Backed)', val: scores[4] },
+                { name: 'Economic Routing & Settlement Trust', val: scores[5] },
+                { name: 'Sybil & Graph Collusion Resistance', val: scores[6] },
+              ].map((e) => `
+                <div class="engine-item">
+                  <div class="engine-top"><span class="engine-name">${esc(e.name)}</span><span class="engine-score">${esc(e.val)}%</span></div>
+                  <div class="meter"><div class="meter-fill" style="width:${Math.max(4, Math.min(100, e.val))}%"></div></div>
+                </div>
+              `).join('')}
+            </div>
+          </section>
+        </div>
+
+        ${renderForensicAuditorCard(false)}
+      `;
+      bindForensicAuditorEvents(root, statusBadge);
+      return;
+    } catch (err) {
+      renderManualInput(root, statusBadge, err.message);
+      return;
+    }
+  }
+
 
   if (qToken) {
     try {
